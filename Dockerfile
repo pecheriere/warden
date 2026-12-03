@@ -6,12 +6,7 @@ FROM rust:1.99-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81
 WORKDIR /src
 # Dependencies build in their own layer, from the manifests and Cargo.lock
 # only, so the build cache reuses it until Cargo.lock changes. Each crate gets
-# empty sources for this step. OpenSSL is built from the release pinned in
-# scripts/openssl-pin.env and linked statically, so the runtime image needs no
-# system libssl.
-COPY scripts/build-openssl.sh scripts/openssl-pin.env scripts/
-RUN scripts/build-openssl.sh "$(rustc -vV | sed -n 's/^host: //p')" /opt/warden-openssl
-ENV OPENSSL_DIR=/opt/warden-openssl OPENSSL_STATIC=1 WARDEN_OPENSSL_PINNED=1
+# empty sources for this step.
 COPY Cargo.toml Cargo.lock ./
 COPY crates/proto/Cargo.toml crates/proto/
 COPY crates/hook/Cargo.toml crates/hook/

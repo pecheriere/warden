@@ -11,6 +11,8 @@ All notable changes to this project are recorded here. The format follows
 - Agents can request any grant duration from 1 minute to 365 days. The approval page starts
   with the requested duration and lets the owner edit it or pick 15 minutes, 1 day or 30 days
   before approving. See [upgrading](docs/upgrading.md#grant-durations) for retired limits.
+- Upgrade passkey verification to WebAuthn 0.6.2 with RustCrypto. Passkeys already enrolled
+  on 0.5.5 continue to work, and source builds no longer require OpenSSL.
 
 ### Security
 

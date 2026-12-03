@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use ssh_key::Algorithm;
@@ -18,6 +20,7 @@ use warden_broker_proto::{
     AgentName, CreatedResponse, GrantAccess, GrantView, Id, RequestStatus, SshGrant, UnixUser,
     Window,
 };
+use webauthn_authenticator_rs::WebauthnAuthenticator as _;
 use webauthn_rs::prelude::{Passkey, RequestChallengeResponse};
 
 fn bot() -> AgentName {
@@ -697,7 +700,7 @@ async fn approving_from_the_screen_still_needs_the_passkey() {
     let mut options = body["options"].clone();
     options["publicKey"]["allowCredentials"] = json!([{
         "type": "public-key",
-        "id": serde_json::to_value(stranger_cred.cred_id()).unwrap(),
+        "id": URL_SAFE_NO_PAD.encode(stranger_cred.cred_id()),
     }]);
     let options: RequestChallengeResponse = serde_json::from_value(options).unwrap();
     let credential = stranger

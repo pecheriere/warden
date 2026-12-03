@@ -100,8 +100,8 @@ What each loss means:
   change nothing in it, and only a new warden release patches it. Its allocator is
   slower under load, which should not matter at warden's request rates. It also
   [resolves names differently](#name-resolution-in-a-release-binary).
-- **With a build from source, the host supplies glibc.** The rest is linked statically:
-  Rust crates and, with the build below, OpenSSL. Host updates patch glibc, so
+- **With a build from source, the host supplies glibc.** The Rust dependencies
+  are linked statically. Host updates patch glibc, so
   restart warden after them, and only a new warden release patches the rest. The binary
   must not be built against a newer glibc than the host's.
 
@@ -191,17 +191,13 @@ This has not been tested.
 Build at a release tag, on a machine with the same architecture and the same or an
 older glibc than the host, so that the host needs no compiler. The repository's
 `rust-toolchain.toml` selects the toolchain if you have
-[rustup](https://rustup.rs/). The build also needs a C compiler, `curl`, `make` and `perl`,
-because `scripts/build-openssl.sh` compiles the pinned OpenSSL release, which the
-build links statically, as the image does.
+[rustup](https://rustup.rs/). The build also needs a C toolchain.
 
 ```sh
 git clone --depth 1 --branch <version tag> https://github.com/pecheriere/warden
 cd warden
 git rev-parse HEAD   # record the commit you built
-scripts/build-openssl.sh "$(rustc -vV | sed -n 's/^host: //p')" "$PWD/target/openssl"
-OPENSSL_DIR="$PWD/target/openssl" OPENSSL_STATIC=1 WARDEN_OPENSSL_PINNED=1 \
-  cargo build --release --locked -p warden-broker
+cargo build --release --locked -p warden-broker
 ```
 
 The binary is `target/release/warden-server`.

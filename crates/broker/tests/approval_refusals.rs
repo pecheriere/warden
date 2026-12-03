@@ -75,7 +75,7 @@ async fn begun_enrollment(
     broker: &TestBroker,
 ) -> (serde_json::Value, serde_json::Value, SoftAuthenticator) {
     let code = broker.enrollment_code().await;
-    let mut auth: SoftAuthenticator = WebauthnAuthenticator::new(SoftPasskey::new(true));
+    let mut auth = SoftPasskey::new(true);
     let begin = broker
         .post_json("/enroll/begin", &json!({"code": code, "label": "laptop"}))
         .await;

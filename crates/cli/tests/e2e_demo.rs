@@ -80,8 +80,8 @@ impl Browser {
 }
 
 /// Enroll a software passkey with `code`, the way the enrollment page does.
-async fn enroll(browser: &Browser, code: &str) -> WebauthnAuthenticator<SoftPasskey> {
-    let mut passkey = WebauthnAuthenticator::new(SoftPasskey::new(true));
+async fn enroll(browser: &Browser, code: &str) -> SoftPasskey {
+    let mut passkey = SoftPasskey::new(true);
     let (status, begin) = browser
         .post("/enroll/begin", &json!({"code": code, "label": "soft"}))
         .await;
@@ -112,7 +112,7 @@ async fn destination_digest(browser: &Browser, link: &str) -> String {
 }
 
 /// Approve `link`, the way the approval page does.
-async fn approve(browser: &Browser, passkey: &mut WebauthnAuthenticator<SoftPasskey>, link: &str) {
+async fn approve(browser: &Browser, passkey: &mut SoftPasskey, link: &str) {
     let digest = destination_digest(browser, link).await;
     let (status, begin) = browser
         .post(

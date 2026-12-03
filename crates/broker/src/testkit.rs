@@ -23,7 +23,6 @@ pub use github_app::github_app_key;
 pub use notify::{CapturingNotifier, FailingNotifier, LongErrorNotifier};
 pub use upstream::{HttpsUpstream, Received};
 
-use webauthn_authenticator_rs::WebauthnAuthenticator;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 
 /// Owner login the test broker accepts.
@@ -49,4 +48,4 @@ pub const RELAY_PUBLIC_HOST: &str = "relay.warden.test";
 pub const RELAY_PUBLIC_PORT: u16 = 2222;
 
 /// A software passkey that claims user verification, as Face ID would.
-pub type SoftAuthenticator = WebauthnAuthenticator<SoftPasskey>;
+pub type SoftAuthenticator = SoftPasskey;

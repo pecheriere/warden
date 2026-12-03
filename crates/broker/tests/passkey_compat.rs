@@ -312,7 +312,7 @@ fn stored_credentials_load_and_lose_nothing_when_written_back() {
         let passkey: Passkey = serde_json::from_str(&stored.credential)
             .unwrap_or_else(|error| panic!("{}: {error}", stored.shape));
         assert_eq!(
-            URL_SAFE_NO_PAD.encode::<&[u8]>(passkey.cred_id().as_ref()),
+            URL_SAFE_NO_PAD.encode(passkey.cred_id()),
             stored.cred_id(),
             "{}",
             stored.shape

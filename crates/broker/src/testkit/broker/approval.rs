@@ -33,7 +33,7 @@ impl TestBroker {
     /// If any step fails.
     pub async fn enroll_soft_passkey(&self) -> SoftAuthenticator {
         let code = self.enrollment_code().await;
-        let mut auth = WebauthnAuthenticator::new(SoftPasskey::new(true));
+        let mut auth = SoftPasskey::new(true);
         let begin = self
             .post_json("/enroll/begin", &json!({"code": code, "label": "soft"}))
             .await;

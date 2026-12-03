@@ -65,7 +65,6 @@ tracing-subscriber.workspace = true
 url.workspace = true
 warden-broker-proto.workspace = true
 webauthn-rs.workspace = true
-openssl-sys.workspace = true
 maud.workspace = true
 # Serving the listeners: HTTP/1 connections with a header read timeout, which
 # `axum::serve` does not set (see `serve.rs`).

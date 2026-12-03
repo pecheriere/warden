@@ -140,7 +140,8 @@ defends against it.
 
 The design called for a WebAuthn challenge derived from the hash of the exact
 request plus the chosen window. webauthn-rs generates and verifies the
-challenge itself, so warden binds the approval differently, with an equivalent
+challenge itself and uses RustCrypto for passkey cryptography. warden binds the
+approval to server-side state, with an equivalent
 guarantee because the server is the trusted party. The passkey's signature does
 not itself cover the request: it covers a random challenge, and the link between
 the two is state on the server. So the signature alone cannot prove afterwards

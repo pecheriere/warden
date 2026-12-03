@@ -53,11 +53,7 @@ start without the system's CA certificates.
 
 - Rust, through [rustup](https://rustup.rs): the repository pins its version,
   and rustup installs that for you.
-- A C toolchain and the OpenSSL headers, because the broker links OpenSSL. On
-  Debian or Ubuntu: `sudo apt install build-essential pkg-config libssl-dev`.
-  Without the headers, run `scripts/build-openssl.sh` as
-  [Building](building.md#build) shows and set the same variables for the
-  build command. That also needs `curl`, `perl` and `make`.
+- A C toolchain. On Debian or Ubuntu, install `build-essential`.
 - The first build takes a few minutes.
 
 In a first terminal:
