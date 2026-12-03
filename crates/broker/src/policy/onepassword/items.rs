@@ -310,7 +310,7 @@ fn pkcs8_algorithm(text: &str) -> Option<ed25519_dalek::pkcs8::ObjectIdentifier>
     if label != "PRIVATE KEY" {
         return None;
     }
-    let info = ed25519_dalek::pkcs8::PrivateKeyInfo::try_from(document.as_bytes()).ok()?;
+    let info = ed25519_dalek::pkcs8::PrivateKeyInfoRef::try_from(document.as_bytes()).ok()?;
     Some(info.algorithm.oid)
 }
 

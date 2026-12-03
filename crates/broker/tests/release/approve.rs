@@ -135,9 +135,11 @@ async fn approve_refuses_when_key_changed() {
     let (ceremony, credential) = warden_broker::testkit::TestBroker::sign(&mut auth, &begin);
 
     // The owner rotates the repository's key while the passkey prompt is open.
-    let other =
-        ssh_key::PrivateKey::random(&mut ssh_key::rand_core::OsRng, ssh_key::Algorithm::Ed25519)
-            .unwrap();
+    let other = ssh_key::PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        ssh_key::Algorithm::Ed25519,
+    )
+    .unwrap();
     h.broker
         .backend
         .replace_release_keys(ReleaseSigningKey::for_tests(

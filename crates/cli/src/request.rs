@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use ssh_key::rand_core::OsRng;
-use ssh_key::{Algorithm, PrivateKey};
+use ssh_key::PrivateKey;
+use ssh_key::private::Ed25519Keypair;
 use warden_broker_proto::doctor::sanitize;
 use warden_broker_proto::release::{CommitId, ReleaseTag, RepoName};
 use warden_broker_proto::{
@@ -13,6 +13,7 @@ use warden_broker_proto::{
     RequestStatus, SecretName, SessionLabel, SessionLink, TargetName, UnixUser, Window,
     is_read_only, modifying_methods, under_prefix,
 };
+use zeroize::Zeroizing;
 
 use crate::client::{CallError, Client, MAX_WAIT_SECS};
 use crate::config::Config;
@@ -79,8 +80,13 @@ pub(crate) async fn request_ssh(
 ) -> Result<()> {
     let (session, link) = resolve_context(context)?;
     let (config, client) = client()?;
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
-        .map_err(|e| anyhow!("cannot generate a key: {e}"))?;
+    let key = {
+        let mut seed = Zeroizing::new([0; 32]);
+        getrandom::fill(seed.as_mut())
+            .map_err(|_| anyhow!("OS random number generator unavailable"))?;
+        PrivateKey::new(Ed25519Keypair::from_seed(&seed).into(), "")
+            .map_err(|e| anyhow!("cannot generate a key: {e}"))?
+    };
     let public_key = key
         .public_key()
         .to_openssh()

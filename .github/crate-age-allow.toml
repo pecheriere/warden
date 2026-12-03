@@ -3,3 +3,8 @@
 # One entry per crate version, each with a reason naming the advisory the release
 # fixes (RUSTSEC-... or GHSA-...). An entry whose version is no longer in Cargo.lock fails the
 # check: remove it when the crate is updated.
+
+[[allow]]
+name = "curve25519-dalek"
+version = "5.1.0"
+reason = "First release fixing RUSTSEC-2026-0620."

@@ -1,6 +1,12 @@
 # Security assessment
 
-**Date: 2026-11-20. Checked for release 0.18.1 at `main` commit `4caff71`: each change since 0.14.0 that moves a risk has its update below (GitHub token permissions, sensitive permissions, requested extras, the agent hook and plugin, the revoking instructions, in 0.17.0 one GitHub grant per set of extras with extras only when named, and in 0.18.0 the sensitive permission `actions_variables`, named `variables` in 0.18.0 and renamed in 0.18.1 with no change of risk); the CLI's token cache keyed by permission set, the relay's recorded stop reason, the `chrono` advisory ignore, the release instructions and the dependency updates move none. The last full review covered release 0.14.0, at `main` commit `a34bc79`. The
+**Date: 2026-12-02.** Reviewed the dependency upgrades for RUSTSEC-2026-0592 and
+RUSTSEC-2026-0620. The workspace and fuzz builds use the patched URL parser
+and the same patched Curve25519 series across SSH certificate issuance, agent
+keys, signing and the relay. They also use the upstream `pin-project-lite`
+soundness fix. These changes address dependency risk 6.
+
+**On 2026-11-20, checked for release 0.18.1 at `main` commit `4caff71`: each change since 0.14.0 that moves a risk has its update below (GitHub token permissions, sensitive permissions, requested extras, the agent hook and plugin, the revoking instructions, in 0.17.0 one GitHub grant per set of extras with extras only when named, and in 0.18.0 the sensitive permission `actions_variables`, named `variables` in 0.18.0 and renamed in 0.18.1 with no change of risk); the CLI's token cache keyed by permission set, the relay's recorded stop reason, the `chrono` advisory ignore, the release instructions and the dependency updates move none. The last full review covered release 0.14.0, at `main` commit `a34bc79`. The
 release adds `warden list` and `warden prime`, and the audit log's limits (both below).
 The review for 0.13.0 (2026-11-12, at `a401590`) covered repository-scoped GitHub grants
 (risks 1 and 2, F24) and the manifest signed through the broker (risk 12, below). The

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::Value;
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, PrivateKey};
 use warden_broker_proto::Window;
 use warden_broker_proto::github_permissions::PermissionSet;
@@ -157,7 +157,7 @@ async fn github_and_signing_flags() {
     let signing = || {
         ReleaseSigningKey::for_tests(
             "example-org/example-repo",
-            PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap(),
+            PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap(),
             None,
             false,
         )

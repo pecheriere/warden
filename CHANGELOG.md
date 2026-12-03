@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Upgrade the URL parser and consolidate the SSH key dependencies on
+  `curve25519-dalek` 5.1.0 to address RUSTSEC-2026-0592 and RUSTSEC-2026-0620.
+- Update `pin-project-lite` to 0.2.19 after the older releases were yanked for soundness fixes.
+
 ## [0.18.1] - 2026-11-20
 
 ### Upgrading

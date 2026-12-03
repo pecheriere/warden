@@ -1,7 +1,7 @@
 //! The SSH CA item.
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::{Value, json};
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use warden_broker::policy::{PolicyError, SecretBackend};
 
@@ -58,7 +58,7 @@ async fn ca_requires_exactly_one_item() {
 
 #[tokio::test]
 async fn ca_accepts_openssh_and_pkcs8_ed25519() {
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let openssh = key.to_openssh(LineEnding::LF).unwrap().to_string();
     let ca = ca_with(&openssh).await.unwrap();
     assert_eq!(ca.public_key(), key.public_key());
@@ -110,7 +110,7 @@ async fn ca_rejects_garbage_and_missing_private_key() {
 
 #[tokio::test]
 async fn ca_debug_is_redacted() {
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let ca = ca_with(&key.to_openssh(LineEnding::LF).unwrap())
         .await
         .unwrap();

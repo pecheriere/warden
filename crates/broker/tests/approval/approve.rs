@@ -222,7 +222,7 @@ async fn approval_rejected_when_target_host_changes() {
         |t| {
             t.host_keys = vec![
                 ssh_key::PrivateKey::random(
-                    &mut ssh_key::rand_core::OsRng,
+                    &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
                     ssh_key::Algorithm::Ed25519,
                 )
                 .unwrap()

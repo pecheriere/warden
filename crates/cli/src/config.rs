@@ -397,8 +397,8 @@ mod tests {
     }
 
     fn ed25519_line() -> String {
-        use ssh_key::rand_core::OsRng;
-        ssh_key::PrivateKey::random(&mut OsRng, ssh_key::Algorithm::Ed25519)
+        use getrandom::{SysRng, rand_core::UnwrapErr};
+        ssh_key::PrivateKey::random(&mut UnwrapErr(SysRng), ssh_key::Algorithm::Ed25519)
             .unwrap()
             .public_key()
             .to_openssh()

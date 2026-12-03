@@ -196,9 +196,11 @@ async fn refuses_tag_on_other_commit() {
 #[tokio::test]
 async fn refuses_tag_signed_by_other_key() {
     let h = harness(Shape::Everything).await;
-    let other =
-        ssh_key::PrivateKey::random(&mut ssh_key::rand_core::OsRng, ssh_key::Algorithm::Ed25519)
-            .unwrap();
+    let other = ssh_key::PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        ssh_key::Algorithm::Ed25519,
+    )
+    .unwrap();
     for (key, namespace) in [(&other, "git"), (&h.key, "file")] {
         let tag = if namespace == "git" {
             "v1.2.3"

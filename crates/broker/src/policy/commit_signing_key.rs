@@ -184,7 +184,7 @@ impl CommitSigningProbe {
 
 #[cfg(test)]
 mod tests {
-    use ssh_key::rand_core::OsRng;
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use ssh_key::{Algorithm, PrivateKey};
     use warden_broker_proto::Window;
 
@@ -192,7 +192,7 @@ mod tests {
     use crate::policy::PolicyError;
 
     fn ed25519() -> PrivateKey {
-        PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap()
+        PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap()
     }
 
     #[test]

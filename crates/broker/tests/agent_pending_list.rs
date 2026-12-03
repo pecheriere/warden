@@ -3,9 +3,9 @@
 //! through the broker's manual clock.
 
 use axum::http::StatusCode;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, Certificate, PrivateKey};
 use warden_broker::requests::{Clock as _, RequestLimits};
 use warden_broker::testkit::{CapturingNotifier, TestBroker};
@@ -256,7 +256,7 @@ async fn an_approved_certificate_is_for_the_key_the_request_named() {
     let broker = TestBroker::new().await;
     let key = broker.add_agent("bot").await;
     broker.enroll_soft_passkey().await;
-    let named = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let named = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let mut request = pi_request();
     let Access::Ssh { public_key, .. } = &mut request.access else {
         panic!("expected an ssh request");

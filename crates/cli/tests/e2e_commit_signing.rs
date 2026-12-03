@@ -9,8 +9,8 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use sha2::{Digest as _, Sha256};
-use ssh_key::rand_core::OsRng;
 use tempfile::TempDir;
 use warden_broker::testkit::{CapturingNotifier, TestBroker};
 use warden_broker_proto::Window;
@@ -362,7 +362,7 @@ async fn a_rotated_key_fails_the_commit_until_setup_runs_again() {
     get_grant(&s).await;
     assert_eq!(s.machine.setup().status.code(), Some(0));
     s.broker.backend.set_commit_signing_key(Some(
-        ssh_key::PrivateKey::random(&mut OsRng, ssh_key::Algorithm::Ed25519).unwrap(),
+        ssh_key::PrivateKey::random(&mut UnwrapErr(SysRng), ssh_key::Algorithm::Ed25519).unwrap(),
     ));
     let out = s.machine.commit("old key");
     assert_commit_failed(&s, &out, "key changed");

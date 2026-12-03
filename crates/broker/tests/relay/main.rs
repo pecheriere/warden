@@ -14,11 +14,11 @@ use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use russh::client::{self, AuthResult};
 use russh::keys::PrivateKeyWithHashAlg;
 use russh::{ChannelMsg, Sig};
 use serde_json::Value;
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, LineEnding, PrivateKey, PublicKey};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt as _;
@@ -44,7 +44,7 @@ mod teardown;
 const TARGET: &str = "nas";
 
 fn random_key() -> PrivateKey {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap()
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap()
 }
 
 fn openssh_private(key: &PrivateKey) -> Zeroizing<String> {

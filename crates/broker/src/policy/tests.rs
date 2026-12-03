@@ -1,6 +1,6 @@
 //! Unit tests for the SSH target digest and the redacted secret value.
 
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, PrivateKey, PublicKey};
 use warden_broker_proto::{TargetName, Window};
 
@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 use super::{Listing, SecretValue, SshMode, SshTarget};
 
 fn key() -> PublicKey {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .unwrap()
         .public_key()
         .clone()

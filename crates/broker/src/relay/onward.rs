@@ -549,8 +549,8 @@ impl HangUp {
 
 #[cfg(test)]
 mod tests {
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use russh::keys::{Algorithm, EcdsaCurve, HashAlg};
-    use ssh_key::rand_core::OsRng;
     use ssh_key::{PrivateKey, PublicKey};
 
     use std::collections::VecDeque;
@@ -622,7 +622,7 @@ mod tests {
     const ECDSA_P384: &str = "ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBB+NXTV1fb5U1a0yh41Fv7iOgZ09RpPKLpaXQCKkqAWmSW/sfae/AfKKF44JPLEFsBeuQDNF5WWRHi4MsTLB8yu3tD7kOABuk+mYyPo9AeXNj9OTI2z09ehgmtlKNjSl9Q==";
 
     fn ed25519() -> PublicKey {
-        PrivateKey::random(&mut OsRng, ssh_key::Algorithm::Ed25519)
+        PrivateKey::random(&mut UnwrapErr(SysRng), ssh_key::Algorithm::Ed25519)
             .unwrap()
             .public_key()
             .clone()

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use tempfile::TempDir;
 use warden_broker::policy::{Listing, SshMode, SshTarget};
@@ -89,7 +89,7 @@ fn start_sshd(ca_pub: &str, host_target: &str) -> (Sshd, ssh_key::PublicKey) {
         .prefix("wsshd")
         .tempdir_in("/tmp")
         .unwrap();
-    let host = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let host = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let host_key = dir.path().join("host_ed25519");
     write_private(&host_key, &host.to_openssh(LineEnding::LF).unwrap());
     let ca = dir.path().join("ca.pub");

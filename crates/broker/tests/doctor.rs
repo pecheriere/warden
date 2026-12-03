@@ -7,8 +7,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::json;
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use warden_broker::store;
 use wiremock::matchers::path;
@@ -41,7 +41,7 @@ impl Deployment {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         }
         let connect = MockServer::start().await;
-        let pem = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+        let pem = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
             .unwrap()
             .to_openssh(LineEnding::LF)
             .unwrap()

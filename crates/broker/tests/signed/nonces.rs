@@ -18,7 +18,11 @@ async fn unauthenticated_cannot_insert_nonces() {
     let broker = TestBroker::new().await;
     let key = broker.add_signing_agent("bot", Algorithm::Ed25519).await;
     let _legacy = broker.add_agent("legacy").await;
-    let stranger = PrivateKey::random(&mut ssh_key::rand_core::OsRng, Algorithm::Ed25519).unwrap();
+    let stranger = PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        Algorithm::Ed25519,
+    )
+    .unwrap();
 
     for _ in 0..20 {
         for (agent, signer) in [

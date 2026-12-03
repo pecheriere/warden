@@ -207,9 +207,9 @@ fn malformed() -> anyhow::Error {
 
 #[cfg(test)]
 mod tests {
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use ssh_encoding::Encode as _;
     use ssh_key::certificate::{Builder, CertType};
-    use ssh_key::rand_core::OsRng;
     use ssh_key::{HashAlg, PrivateKey};
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, duplex};
 
@@ -243,13 +243,13 @@ mod tests {
     }
 
     fn ed25519() -> PrivateKey {
-        PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap()
+        PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap()
     }
 
     fn certificate(key: &PrivateKey) -> ssh_key::Certificate {
         let ca = ed25519();
         let mut builder = Builder::new_with_random_nonce(
-            &mut OsRng,
+            &mut UnwrapErr(SysRng),
             key.public_key().key_data().clone(),
             1,
             u64::from(u32::MAX),
@@ -355,16 +355,21 @@ mod tests {
             .add_constrained(NewIdentity::Key(keypair), "c", 60)
             .await
             .unwrap();
-        let mut wanted = vec![25];
-        "ssh-ed25519".encode(&mut wanted).unwrap();
-        keypair.public.as_ref().encode(&mut wanted).unwrap();
-        let mut private = keypair.private.as_ref().to_vec();
-        private.extend_from_slice(keypair.public.as_ref());
-        private.as_slice().encode(&mut wanted).unwrap();
-        "c".encode(&mut wanted).unwrap();
+        let mut wanted = zeroize::Zeroizing::new(vec![25]);
+        "ssh-ed25519".encode(&mut *wanted).unwrap();
+        let public = keypair.public.as_ref().as_slice();
+        public.encode(&mut *wanted).unwrap();
+        let mut private = zeroize::Zeroizing::new(keypair.private.as_ref().to_vec());
+        private.extend_from_slice(public);
+        private.as_slice().encode(&mut *wanted).unwrap();
+        "c".encode(&mut *wanted).unwrap();
         wanted.push(1);
         wanted.extend_from_slice(&60_u32.to_be_bytes());
-        assert_eq!(agent.await.unwrap(), wanted);
+        let actual = zeroize::Zeroizing::new(agent.await.unwrap());
+        assert!(
+            actual.as_slice() == wanted.as_slice(),
+            "incorrect SSH agent ADD frame"
+        );
     }
 
     #[tokio::test]
