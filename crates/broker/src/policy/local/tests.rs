@@ -4,7 +4,7 @@ use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use tempfile::TempDir;
 use warden_broker_proto::{SecretName, TargetName};
@@ -31,7 +31,7 @@ struct Setup {
 }
 
 fn host_key() -> String {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .unwrap()
         .public_key()
         .to_openssh()
@@ -39,7 +39,7 @@ fn host_key() -> String {
 }
 
 fn ed25519_pem() -> String {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .unwrap()
         .to_openssh(LineEnding::LF)
         .unwrap()

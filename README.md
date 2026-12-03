@@ -99,15 +99,14 @@ getting SSH and API access to your own servers and devices, approved from
 your phone, on a server you run.
 
 warden takes a different approach: approval moves to your phone. The agent
-asks for one piece of access, for one stated goal and a short window. You
-approve or deny it from wherever you are. The secrets stay in your vault
+asks for one piece of access, for one stated goal and a proposed duration. You
+can edit the duration, approve the request, or deny it from wherever you are. The secrets stay in your vault
 and on the warden server (with the [weaker local backend](docs/local-backend.md),
 on the server alone), and the agent only gets access for a limited window.
 
 warden still needs a person. It frees you from the computer, not from
 deciding. If nobody answers, the request expires after 10 minutes and the
-agent has to ask again, and a grant lasts at most 4 hours ([signing commits](#signing-commits)
-is the one exception). So an agent working
+agent has to ask again. You can approve any grant for 1 minute through 365 days. An agent working
 through the night has to stop and wait when its grant ends, or when it needs
 something you have not approved, until you wake up. That is the trade: you stay in
 the loop, and the agent holds no lasting credential for your servers or APIs.
@@ -130,11 +129,11 @@ the loop, and the agent holds no lasting credential for your servers or APIs.
 ```
 
 1. **Request.** The agent runs `warden request` with a target, a goal and a
-   window (15 minutes to 4 hours). warden checks it against the policy, in a
-   1Password vault in the recommended setup.
+   window (1 minute to 365 days). warden checks the requested access against
+   policy, in a 1Password vault in the recommended setup.
 2. **Approve.** You get a notification (Home Assistant or ntfy). The link
    opens the approval page, reachable only from your phone over Tailscale,
-   and you approve with a passkey, or deny. Missed it? The request waits on the
+   where you can change the duration before approving with a passkey, or deny. Missed it? The request waits on the
    Pending page until it expires.
 3. **Use.** The agent gets exactly what you approved, for the window you
    chose, and warden writes what it does to a tamper-evident audit log.
@@ -146,7 +145,7 @@ What warden can grant:
 | **SSH, certificate mode** | A certificate signed by warden's SSH CA, for a key that exists only in memory. It is valid for new logins during the window. A session already open keeps running after it, and warden cannot end it. | A reusable key for the target. |
 | **SSH, relay mode** (appliances, password-only hosts) | A session through warden's SSH relay; warden logs in to the target. warden closes the session when the window ends or the grant is revoked. | The target's key or password. |
 | **HTTP API calls** | warden makes each call, adds the secret, and returns the answer with the secret redacted. Calls are refused once the window ends or the grant is revoked. | The API secret. |
-| **GitHub** | A token from a [GitHub App](docs/github-app.md) you create for your agents, minted by warden for each hour of use under a grant of up to 30 days, for `git` and `gh`. | The App's private key. **The token itself is the exception:** the agent holds it for an hour, it covers one repository of its grant (and can still open issues, and to be assumed comment, on public repositories, installed or not), and revoking a grant does not recall one already minted. |
+| **GitHub** | A token from a [GitHub App](docs/github-app.md) you create for your agents, minted by warden for each hour of use under an approved grant, for `git` and `gh`. | The App's private key. **The token itself is the exception:** the agent holds it for an hour, it covers one repository of its grant (and can still open issues, and to be assumed comment, on public repositories, installed or not), and revoking a grant does not recall one already minted. |
 
 ## Recommended setup
 
@@ -338,15 +337,14 @@ lasts an hour, covers one repository of its grant, with the permissions you set
 minted**. What an agent can do with it is decided on GitHub, by where you install the App
 and the rules you set there. An agent can ask for more than your default set, with
 `--extra-permissions`, only from the list you allow, and you see each extra on the approval
-page; a sensitive one, such as `workflows`, is granted for an hour at most. See [GitHub tokens for agents](docs/github-app.md) and the
+page; sensitive extras such as `workflows` are marked with what they let the holder do. See [GitHub tokens for agents](docs/github-app.md) and the
 [threat model](docs/threat-model.md#github-tokens).
 
 ## Releases
 
 An agent can ask you to approve one release: one tag, at one commit, of one repository. You read
 the commit, its date and the changelog section on your phone, which the broker fetched from
-GitHub and not from the agent, and approve with your passkey. The grant lasts a day and cannot
-be renewed. The broker then takes the steps itself, each once, with a signing key and a GitHub
+GitHub and not from the agent, and approve with your passkey. The request defaults to one day. The grant can end sooner when its last step is used. The broker then takes the steps itself, each once, with a signing key and a GitHub
 App it holds and the agent never sees:
 
 ```sh
@@ -397,9 +395,8 @@ token. See [Agent usage](docs/agent-usage.md#releases),
 
 - **An agent can only ask.** Every grant needs a passkey approval from your
   enrolled device, on an approval page that only your phone can reach.
-- **Bounded grants.** At most four hours (a [commit signing](#signing-commits)
-  or [GitHub token](#github-tokens) grant alone can last longer), one target or secret, the account
-  or methods you approved. API requests are read-only unless the agent asks
+- **Bounded grants.** Each grant is limited to the duration and scope you approve,
+  with a duration from 1 minute to 365 days. API requests are read-only unless the agent asks
   for more, and the page says so. On a certificate target the limit is on new
   logins: [one already open continues](docs/threat-model.md#accepted-residual-risks).
 - **No standing credentials for your systems on the agent machine.** SSH keys
@@ -474,7 +471,7 @@ version younger than 7 days; a lookup that fails fails the check. The release
 workflow runs the same check against the previous release tag, so a tag never
 ships a version that skipped it. Dependabot waits out the same 7 days.
 
-The one exception is the oldest release that fixes a security advisory. List
+The standard exception is the oldest release that fixes a security advisory. List
 it in [`.github/crate-age-allow.toml`](.github/crate-age-allow.toml), one entry
 per crate version, with a reason that names the advisory (RUSTSEC or GHSA):
 
@@ -484,6 +481,10 @@ name = "some-crate"
 version = "1.2.3"
 reason = "Oldest release without RUSTSEC-2026-0001"
 ```
+
+The maintainer also approved `pin-project-lite` 0.2.19 for its upstream
+soundness fix after all older compatible releases were yanked. The checker
+accepts that report for this version only.
 
 An entry whose version leaves `Cargo.lock` is stale and fails the check, so it
 is removed with the update that replaces the crate. To run the check locally:

@@ -2,9 +2,9 @@
 //! every answer, and its public half.
 
 use axum::http::StatusCode;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::Value;
 use ssh_key::LineEnding;
-use ssh_key::rand_core::OsRng;
 use warden_broker::testkit::{CaState, TestBroker};
 use warden_broker_proto::Window;
 use warden_broker_proto::commit_signing::{NO_ACTIVE_GRANT, NOT_CONFIGURED};
@@ -151,7 +151,7 @@ async fn an_unreadable_key_refuses_with_nothing_about_why() {
 async fn a_new_key_ends_what_was_approved_for_the_old_one() {
     let (broker, key, _) = granted().await;
     broker.backend.set_commit_signing_key(Some(
-        ssh_key::PrivateKey::random(&mut OsRng, ssh_key::Algorithm::Ed25519).unwrap(),
+        ssh_key::PrivateKey::random(&mut UnwrapErr(SysRng), ssh_key::Algorithm::Ed25519).unwrap(),
     ));
     let resp = sign(&broker, &key).await;
     assert_refused(&broker, &resp, StatusCode::CONFLICT, "key changed");

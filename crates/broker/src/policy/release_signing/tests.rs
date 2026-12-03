@@ -1,5 +1,5 @@
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::{Value, json};
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 
 use super::{check_distinct, parse_item};
@@ -7,7 +7,7 @@ use crate::policy::CommitSigningKey;
 use crate::policy::onepassword::SecretField;
 
 fn key() -> PrivateKey {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap()
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap()
 }
 
 fn openssh(key: &PrivateKey) -> String {

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
 use tempfile::TempDir;
 use warden_broker::policy::{Listing, RelayCredential, SshMode, SshTarget};
@@ -254,7 +254,7 @@ async fn signed_setup() -> Setup {
     broker
         .backend
         .set_api_secret(upstream.policy(SECRET_NAME), SECRET);
-    let onward = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let onward = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let sshd = Sshd::start(&SshdLogin::Key(onward.public_key().clone()));
     broker.backend.set_relay_target(
         SshTarget {
@@ -285,7 +285,7 @@ async fn signed_setup() -> Setup {
 /// configuration, and a link's value is not repeated: it could hold a credential.
 #[test]
 fn e2e_a_bad_session_or_link_is_a_usage_error() {
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let cli = SignedCli::new(&key);
     let request = ["request", "api", SECRET_NAME, "--for", "15m", "--goal", "x"];
     let link = cli.run(
@@ -643,7 +643,7 @@ async fn e2e_signed_login_refusals() {
     );
 
     // A key the agent does not hold.
-    let stranger = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let stranger = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let stranger_pub = cli.root.path().join("stranger.pub");
     fs::write(&stranger_pub, stranger.public_key().to_openssh().unwrap()).unwrap();
     let out = cli.run(&[

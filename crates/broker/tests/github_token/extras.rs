@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use warden_broker::policy::GithubPermissionPolicy;
 use warden_broker::testkit::upstream::HttpsUpstream;
 use warden_broker::testkit::{CapturingNotifier, TestBroker};
-use warden_broker_proto::github_token::{EXTRA_NOT_ALLOWED, SENSITIVE_WINDOW};
+use warden_broker_proto::github_token::EXTRA_NOT_ALLOWED;
 use warden_broker_proto::{CreateRequest, Window};
 
 use super::permissions::{WITH_CHECKS, set};
@@ -275,59 +275,22 @@ async fn summary_names_extras() {
 }
 
 #[tokio::test]
-async fn sensitive_extra_needs_a_short_window() {
-    let (broker, key, _upstream) = configured_on_fake().await;
-    allow(&broker, LEGACY, "workflows:write");
-    for window in [Window::D1, Window::D7, Window::D30, Window::H4] {
-        let (status, body) = post(&broker, &key, &with_extras(window, "workflows:write")).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{window:?}: {body}");
-        assert!(body.contains(SENSITIVE_WINDOW), "{window:?}: {body}");
-    }
-    assert!(broker.capture.rung().is_empty(), "nobody is rung");
-    // Each refusal is in the audit log, with its fixed text.
-    let refused = entries(&broker, "github_token_refused");
-    assert_eq!(refused.len(), 4, "{refused:?}");
-    for entry in &refused {
-        assert_eq!(entry["reason"], SENSITIVE_WINDOW, "{entry}");
-    }
-    let (status, body) = post(&broker, &key, &with_extras(Window::H1, "workflows:write")).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-}
-
-#[tokio::test]
-async fn sensitive_extra_allows_short_window_only_then() {
+async fn requests_with_any_permission_set_can_use_the_shared_range() {
     let (broker, key, _upstream) = configured_on_fake().await;
     allow(&broker, LEGACY, "checks:read,workflows:write");
-    let mut waiting: Option<String> = None;
-    // The short windows are for a sensitive extra, and for nothing else.
-    for window in [Window::M15, Window::M30, Window::H1] {
-        for request in [without_extras(window), with_extras(window, "checks:read")] {
-            let (status, body) = post(&broker, &key, &request).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{window:?}: {body}");
-            assert!(body.contains("1d, 7d or 30d"), "{window:?}: {body}");
-        }
-        // The first of them stores the request; the others find that one waiting,
-        // as they name the same extras, and return it.
-        let (status, body) = post(&broker, &key, &with_extras(window, "workflows:write")).await;
-        assert_eq!(status, StatusCode::CREATED, "{window:?}: {body}");
-        match &waiting {
-            None => waiting = Some(created_id(&body)),
-            Some(id) => assert_eq!(&created_id(&body), id, "{window:?}: {body}"),
-        }
+    for request in [
+        without_extras(Window::MIN),
+        with_extras(Window::MIN, "checks:read"),
+        with_extras(Window::MAX, "workflows:write"),
+    ] {
+        let (status, body) = post(&broker, &key, &request).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
     }
-    assert_eq!(pending_count(&broker).await, 1);
+    assert_eq!(pending_count(&broker).await, 3);
 }
 
 #[tokio::test]
-async fn long_windows_stay_for_extras_that_are_not_sensitive() {
-    let (broker, key, _upstream) = configured_on_fake().await;
-    allow(&broker, LEGACY, "checks:read");
-    let (status, body) = post(&broker, &key, &with_extras(Window::D30, "checks:read")).await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-}
-
-#[tokio::test]
-async fn approving_a_sensitive_request_takes_a_short_window_only() {
+async fn approving_a_sensitive_request_can_extend_it() {
     let (broker, key, upstream) = configured_on_fake().await;
     allow(&broker, LEGACY, "workflows:write");
     let (status, body) = post(&broker, &key, &with_extras(Window::H1, "workflows:write")).await;
@@ -343,15 +306,10 @@ async fn approving_a_sensitive_request_takes_a_short_window_only() {
         ("workflows", "write"),
     ])));
     upstream.script_github_token(resolved(&broker, &[(1001, REPO)]));
-    // Whatever the owner chooses on the page, the long windows are refused.
-    for window in [Window::D1, Window::D30] {
-        let begin = broker.begin_approval(&token, window).await;
-        assert_eq!(begin.status, StatusCode::BAD_REQUEST, "{}", begin.body);
-        assert!(begin.body.contains(SENSITIVE_WINDOW), "{}", begin.body);
-    }
-    let approved = broker.approve(&token, Window::H1).await;
+    let approved = broker.approve(&token, Window::MAX).await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
     let active = active_for(&broker, "bot", REPO).await.unwrap();
+    assert_eq!(active.window_secs, Window::MAX.secs());
     assert_eq!(
         active.grant.extra_permissions.unwrap().known().unwrap(),
         set("workflows:write")
@@ -381,21 +339,27 @@ async fn extras_page(request: CreateRequest) -> String {
 fn offered(body: &str) -> Vec<&'static str> {
     ["15m", "30m", "1h", "4h", "1d", "7d", "30d"]
         .into_iter()
-        .filter(|w| body.contains(&format!("value=\"{w}\"")))
+        .filter(|w| body.contains(&format!("data-window=\"{w}\"")))
         .collect()
 }
 
 #[tokio::test]
-async fn sensitive_request_page_offers_short_windows_only() {
+async fn sensitive_request_page_offers_the_shared_presets() {
     let body = extras_page(with_extras(Window::M30, "workflows:write")).await;
-    assert_eq!(offered(&body), ["15m", "30m", "1h"], "{body}");
-    assert!(body.contains(r#"value="30m" checked"#), "{body}");
+    assert_eq!(offered(&body), ["15m", "1d", "30d"], "{body}");
+    assert!(
+        body.contains(r#"id="grant-window" type="text" value="30m""#),
+        "{body}"
+    );
     assert!(
         body.contains(r#"<code class="perm sensitive">workflows: write</code>"#),
         "{body}"
     );
-    // The same extras that are not sensitive keep the long windows.
+    // Requests with other extras see the same presets.
     let body = extras_page(with_extras(Window::D7, "checks:read")).await;
-    assert_eq!(offered(&body), ["1d", "7d", "30d"], "{body}");
-    assert!(body.contains(r#"value="7d" checked"#), "{body}");
+    assert_eq!(offered(&body), ["15m", "1d", "30d"], "{body}");
+    assert!(
+        body.contains(r#"id="grant-window" type="text" value="7d""#),
+        "{body}"
+    );
 }

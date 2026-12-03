@@ -15,6 +15,7 @@ use crate::{EXIT_ERROR, EXIT_USAGE, Exit};
 
 fn empty() -> Offers {
     Offers {
+        grant_window_max: None,
         ssh_targets: Vec::new(),
         api_secrets: Vec::new(),
         github: GithubOffer {
@@ -102,6 +103,10 @@ fn render_full_and_name_items() {
          Commit signing: available\n\
          Releases: available\n"
     );
+    offers.grant_window_max = Some(Window::MAX);
+    let shared = render(&offers, None);
+    assert!(shared.contains("Grant duration: 1m to 365d"));
+    assert!(!shared.contains("up to"));
 }
 
 #[test]

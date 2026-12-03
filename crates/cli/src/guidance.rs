@@ -10,8 +10,8 @@ use warden_broker_proto::{CreatedResponse, Id, RequestStatus, SecretName, Target
 use crate::request::{PENDING_EXPIRY_SECS, status_word};
 
 /// Explains the placeholders of a suggested `warden request`.
-pub const REQUEST_PLACEHOLDERS: &str = "window: the shortest of 15m, 30m, 1h or 4h that covers \
-                                        the work; goal: what you will do and why";
+pub const REQUEST_PLACEHOLDERS: &str = "window: the shortest duration that covers the work, \
+                                        from 1m to 365d; goal: what you will do and why";
 
 /// The error for a request that ended without a grant.
 pub fn request_ended(status: &RequestStatus) -> String {
@@ -234,7 +234,7 @@ mod tests {
         assert_suggests_a_valid_command(&api);
         for message in [ssh, api] {
             assert!(message.contains("expired or"), "{message}");
-            assert!(message.contains("the shortest of"), "{message}");
+            assert!(message.contains("the shortest duration"), "{message}");
         }
     }
 

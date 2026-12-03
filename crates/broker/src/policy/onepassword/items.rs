@@ -162,9 +162,8 @@ pub(in crate::policy) fn parse_target(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| invalid(title, "users", &e.to_string()))?;
 
-    let max_window = required("max_window")?
-        .parse::<Window>()
-        .map_err(|e| invalid(title, "max_window", &e.to_string()))?;
+    let max_window = legacy_max_window(by_label.get("max_window").map(|v| v.trim()))
+        .map_err(|reason| invalid(title, "max_window", reason))?;
 
     let host_keys = required("host_keys")?
         .lines()
@@ -310,12 +309,24 @@ fn pkcs8_algorithm(text: &str) -> Option<ed25519_dalek::pkcs8::ObjectIdentifier>
     if label != "PRIVATE KEY" {
         return None;
     }
-    let info = ed25519_dalek::pkcs8::PrivateKeyInfo::try_from(document.as_bytes()).ok()?;
+    let info = ed25519_dalek::pkcs8::PrivateKeyInfoRef::try_from(document.as_bytes()).ok()?;
     Some(info.algorithm.oid)
 }
 
+// Offers retain the old per-destination field for clients that only read these
+// four values. It has no effect on a request or approval.
+fn legacy_max_window(value: Option<&str>) -> Result<Window, &'static str> {
+    match value {
+        None | Some("4h") => Ok(Window::H4),
+        Some("15m") => Ok(Window::M15),
+        Some("30m") => Ok(Window::M30),
+        Some("1h") => Ok(Window::H1),
+        Some(_) => Err("legacy field must be 15m, 30m, 1h or 4h, or can be removed"),
+    }
+}
+
 /// Validate an API secret item. Optional fields that are absent or blank
-/// take their default; the credential, `max_window` and the website never do.
+/// take their default; the credential and the website never do.
 /// Reasons never quote a field value.
 pub(in crate::policy) fn parse_api_secret(
     name: &SecretName,
@@ -363,9 +374,8 @@ pub(in crate::policy) fn parse_api_secret(
     }
     let value = SecretValue::new(Zeroizing::new(credential.to_owned()));
 
-    let max_window = required("max_window")?
-        .parse::<Window>()
-        .map_err(|e| fail("max_window", &e.to_string()))?;
+    let max_window = legacy_max_window(by_label.get("max_window").map(|v| v.trim()))
+        .map_err(|reason| fail("max_window", reason))?;
 
     let origin = parse_website(item).map_err(|reason| fail("website", reason))?;
 

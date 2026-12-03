@@ -29,11 +29,11 @@ error.
 | `address`    | `host` or `host:port`; the port defaults to 22. Write IPv6 as `[addr]` or `[addr]:port`. |
 | `mode`       | `cert` or `relay`. |
 | `users`      | Comma-separated Unix accounts that may be requested, each matching `^[a-z_][a-z0-9_-]{0,31}$`. |
-| `max_window` | Longest window that may be granted: `15m`, `30m`, `1h` or `4h`. |
+| `max_window` | Optional legacy field for older clients, with values `15m`, `30m`, `1h` or `4h`. |
 | `host_keys`  | One or more OpenSSH public key lines (`ssh-ed25519 AAAA...`), newline-separated. Any key algorithm is accepted: these are the target's host keys. warden does not check an RSA key's length, so pin one of at least 2048 bits. They are pinned: there is no trust on first use. Required for both modes; for relay targets the onward connection negotiates only the algorithms of these keys. |
 | `private_key` | Relay targets only: the private key warden logs in to the target with. See below. |
 | `password`    | Relay targets only: the password warden logs in to the target with. See below. |
-| `list`        | Optional: `full` (the default), `name` or `hidden`. `list` decides what `warden list` shows and nothing else: an item with any value, `hidden` included, can still be requested. `full` shows the item, what may be requested (users, longest window, mode) and where it points (host and port), `name` shows the same without where it points, `hidden` shows nothing. Absent or blank means `full`. Values are lower case; anything else is listed as `hidden`. |
+| `list`        | Optional: `full` (the default), `name` or `hidden`. `list` decides what `warden list` shows and nothing else: an item with any value, `hidden` included, can still be requested. `full` shows the item, what may be requested (users and mode) and where it points (host and port), `name` shows the same without where it points, `hidden` shows nothing. Absent or blank means `full`. Values are lower case; anything else is listed as `hidden`. |
 
 ### Relay targets
 
@@ -70,7 +70,6 @@ Example (category Server, tag `warden:ssh-target`, title `switch-01`):
 address     switch-01.example.com:2222
 mode        relay
 users       admin
-max_window  1h
 host_keys   ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ... root@switch-01
 password    ••••••••••••
 ```
@@ -81,7 +80,6 @@ Example (category Server, tag `warden:ssh-target`, title `web-01`):
 address     web-01.example.com
 mode        cert
 users       build-agent
-max_window  1h
 host_keys   ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... root@web-01
 list        name
 ```
@@ -105,13 +103,13 @@ without a website is unusable. Only someone who can edit the item in
 | Field label   | Required | Value |
 |---------------|----------|-------|
 | `credential`  | yes      | The secret, at least 12 printable ASCII characters. Leading and trailing whitespace is ignored. |
-| `max_window`  | yes      | Longest window that may be granted: `15m`, `30m`, `1h` or `4h`. |
+| `max_window`  | no       | Optional legacy field for older clients, with values `15m`, `30m`, `1h` or `4h`. |
 | `header`      | no       | Header that carries the secret. Default `Authorization`. Connection and framing headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Proxy-*`) are refused. |
 | `format`      | no       | Header value, with `{{secret}}` exactly once where the secret goes. Default `Bearer {{secret}}`. The rest must be printable ASCII. |
 | `methods`     | no       | Comma-separated HTTP methods, uppercase (`GET, POST`). Default `GET`. The most any request can be granted. |
 | `path_prefix` | no       | Only paths under this prefix may be called. The widest any request can be granted. Must start with `/`; no `?`, `#`, `\`, spaces, `//`, `.` or `..` segments. Default `/`. |
 | `ca_pem`      | no       | One or more PEM CA certificates (`-----BEGIN CERTIFICATE-----`). When set, the server certificate must chain to one of them and the system roots are not used. |
-| `list`        | no       | `full` (the default), `name` or `hidden`. `list` decides what `warden list` shows and nothing else: an item with any value, `hidden` included, can still be requested. `full` shows the item, what may be requested (methods, path prefix, longest window) and where it points (the origin), `name` shows the same without where it points, `hidden` shows nothing. Absent or blank means `full`. Values are lower case; anything else is listed as `hidden`. |
+| `list`        | no       | `full` (the default), `name` or `hidden`. `list` decides what `warden list` shows and nothing else: an item with any value, `hidden` included, can still be requested. `full` shows the item, what may be requested (methods and path prefix) and where it points (the origin), `name` shows the same without where it points, `hidden` shows nothing. Absent or blank means `full`. Values are lower case; anything else is listed as `hidden`. |
 
 An optional field that is absent or blank takes its default. A required
 field that is absent, blank or malformed makes the item unusable, with an
@@ -127,7 +125,6 @@ Example (category API Credential, tag `warden:api-secret`, title
 ```
 website      https://home.example.com
 credential   ••••••••••••••••
-max_window   30m
 methods      GET, POST
 path_prefix  /api/
 list         name

@@ -148,10 +148,10 @@ pass it.
 
 ### The window
 
-Use the shortest of `15m`, `30m`, `1h` or `4h` that covers the work, and start
-with `15m` when unsure. If the work runs longer, make a new request that says
-what is left. Never ask for a long window to avoid asking twice. A window
-above the target's limit is refused: ask for a shorter one.
+Use the shortest duration that covers the work. Every grant accepts `--for`
+from `1m` to `365d` in whole minutes, such as `2h30m`. The owner can edit it
+before approving. If the work runs longer, make a new request that says what
+is left.
 
 ### Using a grant
 
@@ -201,9 +201,8 @@ warden request github <owner/name> --goal "<which agent, and what it pushes or o
 A grant has the owner's default permissions, enough to push, open pull requests and
 comment. Ask for more only when the task needs it, such as reading CI results, with
 `--extra-permissions name:level,…` (`warden list` shows which the owner allows), and say why
-in the goal. A sensitive extra, such as `workflows` or `secrets`, is granted for 1 hour at
-most, and its last token lives up to an hour more (the request defaults to `1h`, and a longer
-`--for` is refused): make the goal say exactly why you need that permission. Do not ask for one
+in the goal. With a sensitive extra such as `workflows` or `secrets`, the request defaults to
+`15m`. A token minted during the grant lives for up to an hour. Do not ask for one
 to get around a refusal. Ask once, with every extra the task needs: a request with other extras
 waits beside the first one as a separate request, and each needs its own approval.
 When a task needs less than the grant, such as a read-only check, mint a narrower token with

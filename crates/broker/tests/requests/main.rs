@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use secrecy::SecretString;
 use serde_json::Value;
 use sqlx::{Row as _, SqlitePool};
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, PrivateKey};
 use url::Url;
 use warden_broker::audit::AuditLog;
@@ -56,7 +56,7 @@ fn agent(name: &str) -> AgentName {
 }
 
 fn ed25519_public() -> String {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .unwrap()
         .public_key()
         .to_openssh()

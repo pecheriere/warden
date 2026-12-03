@@ -15,6 +15,9 @@ use crate::{SecretName, TargetName, UnixUser, Window};
 /// Everything the broker offers this agent, as `GET /v1/offers` answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Offers {
+    /// Shared maximum grant window, when the broker supports a single range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_window_max: Option<Window>,
     /// SSH targets listed as `full` or `name`.
     pub ssh_targets: Vec<SshTargetOffer>,
     /// API secrets listed as `full` or `name`.
@@ -44,7 +47,7 @@ pub struct SshTargetOffer {
     pub name: TargetName,
     /// The users an agent may ask for.
     pub users: Vec<UnixUser>,
-    /// The longest window the target allows.
+    /// Legacy target maximum. Superseded by [`Offers::grant_window_max`] when set.
     pub max_window: Window,
     /// How the broker gives access.
     pub mode: SshModeName,
@@ -86,7 +89,7 @@ pub struct ApiSecretOffer {
     pub methods: Vec<String>,
     /// The path prefix the secret allows.
     pub path_prefix: String,
-    /// The longest window the secret allows.
+    /// Legacy secret maximum. Superseded by [`Offers::grant_window_max`] when set.
     pub max_window: Window,
 }
 
@@ -95,7 +98,7 @@ pub struct ApiSecretOffer {
 pub struct GithubOffer {
     /// Whether a GitHub App is configured.
     pub configured: bool,
-    /// The longest token window, when configured.
+    /// Legacy GitHub maximum. Superseded by [`Offers::grant_window_max`] when set.
     pub max_window: Option<Window>,
     /// The permissions a grant holds unless the request names more, when configured
     /// and readable. Read leniently, so that a name a newer broker knows does not

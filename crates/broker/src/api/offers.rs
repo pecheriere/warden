@@ -79,11 +79,12 @@ pub(super) async fn list(
     let configured = github.unwrap_or(false);
     tracing::info!(agent = %agent, "offers listed");
     Ok(Json(Offers {
+        grant_window_max: Some(warden_broker_proto::Window::MAX),
         ssh_targets: ssh_targets.unwrap_or_default(),
         api_secrets: api_secrets.unwrap_or_default(),
         github: GithubOffer {
             configured,
-            max_window: configured.then(|| state.requests.github_token_max()),
+            max_window: configured.then_some(warden_broker_proto::Window::D30),
             default_permissions: github_permissions
                 .as_ref()
                 .map(|(default, _)| default.clone()),

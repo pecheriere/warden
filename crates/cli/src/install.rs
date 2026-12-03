@@ -138,7 +138,7 @@ pub(crate) async fn install_grant(
 
 #[cfg(test)]
 mod tests {
-    use ssh_key::rand_core::OsRng;
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use ssh_key::{Algorithm, PrivateKey, certificate};
     use warden_broker_proto::{GrantAccess, GrantView, Id, RelayGrant, SshGrant};
 
@@ -160,7 +160,7 @@ mod tests {
             user: "backup".parse().unwrap(),
             relay_host: "relay.example.com".to_owned(),
             relay_port: 2222,
-            relay_host_key: PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+            relay_host_key: PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
                 .unwrap()
                 .public_key()
                 .to_openssh()
@@ -172,11 +172,15 @@ mod tests {
     /// A direct grant for `alice@pi` reaching `pi.example.com:<port>`, with
     /// a certificate signed by a throwaway CA.
     fn pi_direct(port: u16) -> GrantView {
-        let ca = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
-        let mut cert =
-            certificate::Builder::new_with_random_nonce(&mut OsRng, key.public_key(), 0, 1)
-                .unwrap();
+        let ca = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
+        let mut cert = certificate::Builder::new_with_random_nonce(
+            &mut UnwrapErr(SysRng),
+            key.public_key(),
+            0,
+            1,
+        )
+        .unwrap();
         cert.cert_type(certificate::CertType::User).unwrap();
         cert.valid_principal("alice").unwrap();
         GrantView {

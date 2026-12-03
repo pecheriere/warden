@@ -5,11 +5,7 @@ use warden_broker::testkit::TestBroker;
 use warden_broker_proto::github_token::NOT_CONFIGURED;
 use warden_broker_proto::{Access, Window};
 
-use warden_broker::requests::MINTS_PER_HOUR;
-
-use super::{
-    active_for, api_of, approve, configured, configured_on_fake, entries, fake_github, resolved,
-};
+use super::{active_for, approve, configured_on_fake, entries};
 
 /// Post a GitHub token request for `window` as the agent with `key`.
 async fn ask(
@@ -39,96 +35,9 @@ async fn request_refused_when_app_not_configured() {
 }
 
 #[tokio::test]
-async fn window_must_be_1d_7d_or_30d() {
-    let (broker, key, upstream) = configured_on_fake().await;
-    for window in [Window::M15, Window::H1, Window::H4, Window::D90] {
-        let resp = ask(&broker, &key, window).await;
-        assert_eq!(
-            resp.status,
-            StatusCode::BAD_REQUEST,
-            "{window:?}: {}",
-            resp.body
-        );
-        assert!(
-            resp.body.contains("1d, 7d or 30d"),
-            "{window:?}: {}",
-            resp.body
-        );
-    }
-    // Each in turn replaces the request waiting before it.
-    for window in [Window::D1, Window::D7, Window::D30] {
-        let resp = ask(&broker, &key, window).await;
-        assert_eq!(
-            resp.status,
-            StatusCode::CREATED,
-            "{window:?}: {}",
-            resp.body
-        );
-    }
-    // Chosen at approval: refused before any passkey is asked for.
-    let (_, token) = broker
-        .create_request(
-            "bot",
-            TestBroker::github_token_request("goal", Window::D7, &["example-owner/example-repo"]),
-        )
-        .await;
-    broker.enroll_soft_passkey().await;
-    upstream.script_github_token(resolved(&broker, &[(1001, "example-owner/example-repo")]));
-    for window in [Window::H1, Window::D90] {
-        let begin = broker.begin_approval(&token, window).await;
-        assert_eq!(
-            begin.status,
-            StatusCode::BAD_REQUEST,
-            "{window:?}: {}",
-            begin.body
-        );
-    }
-}
-
-#[tokio::test]
-async fn window_above_server_max_refused() {
-    let upstream = fake_github().await;
-    let (broker, key) =
-        configured(TestBroker::with_github(api_of(&upstream), Window::D7, MINTS_PER_HOUR).await)
-            .await;
-    let resp = ask(&broker, &key, Window::D30).await;
-    assert_eq!(resp.status, StatusCode::BAD_REQUEST, "{}", resp.body);
-    assert!(resp.body.contains("exceeds max 7d"), "{}", resp.body);
-    let resp = ask(&broker, &key, Window::D7).await;
-    assert_eq!(resp.status, StatusCode::CREATED, "{}", resp.body);
-    // Chosen at approval, above the maximum: refused too.
-    let (_, token) = broker
-        .create_request(
-            "bot",
-            TestBroker::github_token_request("goal", Window::D7, &["example-owner/example-repo"]),
-        )
-        .await;
-    broker.enroll_soft_passkey().await;
-    upstream.script_github_token(resolved(&broker, &[(1001, "example-owner/example-repo")]));
-    let begin = broker.begin_approval(&token, Window::D30).await;
-    assert_eq!(begin.status, StatusCode::BAD_REQUEST, "{}", begin.body);
-}
-
-#[tokio::test]
-async fn info_publishes_the_server_max() {
-    for max in Window::GITHUB_TOKEN {
-        let broker = TestBroker::with_github_token_max(max).await;
-        let info = broker
-            .api_send(
-                axum::http::Request::get("/v1/info")
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await;
-        assert_eq!(info.status, StatusCode::OK, "{}", info.body);
-        assert_eq!(info.json()["github_token_max_window"], max.label());
-    }
-}
-
-#[tokio::test]
 async fn a_grant_lasts_exactly_the_window_approved() {
     let (broker, key, upstream) = configured_on_fake().await;
-    let grant = approve(&broker, &upstream, "bot", Window::D30).await;
+    let grant = approve(&broker, &upstream, "bot", Window::MAX).await;
     let list = broker.api_get(&key, "/v1/grants").await.json();
     assert_eq!(list[0]["grant_id"], grant);
     assert_eq!(list[0]["access"]["kind"], "github_token");
@@ -136,7 +45,7 @@ async fn a_grant_lasts_exactly_the_window_approved() {
         list[0]["not_before"].as_i64().unwrap(),
         list[0]["not_after"].as_i64().unwrap(),
     );
-    assert_eq!(not_after - not_before, 30 * 86_400);
+    assert_eq!(not_after - not_before, 365 * 86_400);
     let active = active_for(&broker, "bot", "example-owner/example-repo")
         .await
         .expect("the grant is active");

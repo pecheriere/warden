@@ -145,10 +145,7 @@ async fn attempt(
         .commit_signing_key()
         .await
         .map_err(RequestError::from)?;
-    let policy = state
-        .requests
-        .commit_signing_policy_of(&key)
-        .map_err(RequestError::from)?;
+    let policy = key.policy().map_err(RequestError::from)?;
     if policy.destination_digest() != grant.digest {
         return Err(refused(StatusCode::CONFLICT, KEY_CHANGED));
     }

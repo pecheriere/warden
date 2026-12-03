@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, PrivateKey};
 use warden_broker_proto::release::{CommitId, ReleaseTag};
 
@@ -83,7 +83,7 @@ fn tag_payload_matches_git() {
         None,
     );
     let commit = CommitId::try_from(git(path, &["rev-parse", "HEAD"], None)).unwrap();
-    let private = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let private = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let public = private.public_key().to_openssh().unwrap();
     let key = ReleaseSigningKey::for_tests(REPO, private, None, false);
     let payload = tag_payload(
@@ -133,7 +133,7 @@ fn tag_payload_matches_git() {
 
 #[test]
 fn the_release_key_verifies_what_it_signed() {
-    let private = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let private = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let key = ReleaseSigningKey::for_tests(REPO, private, None, false);
     let commit = CommitId::try_from("b".repeat(40)).unwrap();
     let payload = tag_payload(&commit, &tag(), "A", "a@example.com", TIME, "m");

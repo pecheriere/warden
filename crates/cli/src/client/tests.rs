@@ -328,8 +328,8 @@ async fn recording(
 /// every call carries a fresh nonce.
 #[tokio::test]
 async fn signed_calls_sign_what_is_sent() {
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use sha2::{Digest as _, Sha256};
-    use ssh_key::rand_core::OsRng;
     use ssh_key::{Algorithm, PrivateKey};
     use warden_broker_proto::signing::{
         Audience, NAMESPACE, Nonce, SignedRequestParts, canonical_message, parse_timestamp,
@@ -339,7 +339,7 @@ async fn signed_calls_sign_what_is_sent() {
     use crate::sign::{Signer, parse_signing_key};
 
     let agent = TestAgent::start();
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     agent.add(&key);
     let audience = Audience::random();
     let signer = Signer::new(
@@ -435,7 +435,7 @@ fn signed_client_needs_a_root_url() {
         warden_broker_proto::signing::Audience::random(),
         crate::sign::parse_signing_key(
             &ssh_key::PrivateKey::random(
-                &mut ssh_key::rand_core::OsRng,
+                &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
                 ssh_key::Algorithm::Ed25519,
             )
             .unwrap()

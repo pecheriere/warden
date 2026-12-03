@@ -179,7 +179,7 @@ pub struct ApiSecretPolicy {
     pub path_prefix: String,
     /// PEM CA certificate(s) to trust instead of the system roots.
     pub ca_pem: Option<String>,
-    /// Longest window that may be granted.
+    /// Legacy duration metadata for older agents reading offers.
     pub max_window: Window,
     /// Whether `warden list` shows this secret. Never part of the digest.
     pub listing: Listing,

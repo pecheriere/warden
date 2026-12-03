@@ -20,7 +20,7 @@ use super::create::Attached;
 use super::github_permissions::{extras_slot, grant_extras};
 use super::github_scope::{Resolution, resolution_of};
 use super::transition::detached;
-use super::{Destination, RequestError, Requests, Scope, approval_token, begin, parse};
+use super::{RequestError, Requests, Scope, approval_token, begin, parse};
 use crate::audit::{AuditEvent, bounded_text};
 use crate::github_app;
 use crate::notify::Doorbell;
@@ -97,22 +97,6 @@ impl OneAtATime {
         match self {
             Self::CommitSigning => "commit signing",
             Self::GithubToken => "GitHub token",
-        }
-    }
-
-    /// The windows a grant of this kind may also have, when it holds a sensitive
-    /// extra permission.
-    const fn short_windows(self) -> &'static [Window] {
-        match self {
-            Self::CommitSigning => &[],
-            Self::GithubToken => &Window::GITHUB_TOKEN_SENSITIVE,
-        }
-    }
-
-    const fn windows(self) -> &'static [Window] {
-        match self {
-            Self::CommitSigning => &Window::COMMIT_SIGNING,
-            Self::GithubToken => &Window::GITHUB_TOKEN,
         }
     }
 
@@ -286,21 +270,18 @@ impl Requests {
             .ok_or(RequestError::NotFound)?;
         let agent: AgentName = parse(&row, "agent")?;
         let secs: i64 = row.try_get("window_secs")?;
-        let window = kind
-            .windows()
-            .iter()
-            .chain(kind.short_windows())
-            .copied()
-            .find(|w| u64::try_from(secs).is_ok_and(|s| s == w.secs()))
-            .ok_or_else(|| RequestError::Corrupt(format!("unknown {} window", kind.name())))?;
+        let window = Window::from_secs(secs)
+            .map_err(|_| RequestError::Corrupt(format!("invalid {} window", kind.name())))?;
         // The key or App is read so that a broker that lost it says so here, on the
         // screen the owner is looking at, rather than on the approval page.
-        let policy = match kind {
+        match kind {
             OneAtATime::CommitSigning => {
-                Destination::CommitSigning(self.approvable_commit_signing_policy().await?)
+                self.approvable_commit_signing_policy().await?;
             }
-            OneAtATime::GithubToken => Destination::GithubToken(self.github_token_policy().await?),
-        };
+            OneAtATime::GithubToken => {
+                self.github_token_policy().await?;
+            }
+        }
         let renewing = renewing_scope(&row, kind)?;
         let access = match &renewing {
             Some(scope) => {
@@ -317,13 +298,6 @@ impl Requests {
             }
             None => Access::CommitSigning {},
         };
-        // A grant with a sensitive extra keeps its short window, and one without
-        // never gets one: a renewal cannot make a long grant holding a sensitive
-        // permission.
-        let window = window.min(policy.max_window());
-        policy
-            .check_request_window(window, &access)
-            .map_err(RequestError::Rejected)?;
         let req = CreateRequest {
             goal: renewal_goal(kind, renewing.as_ref())?,
             access,

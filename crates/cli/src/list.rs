@@ -124,14 +124,22 @@ pub const NOTHING: &str = "The broker offers this agent nothing.";
 #[must_use]
 pub fn render(offers: &Offers, repo: Option<&Repository>) -> String {
     let mut out = String::new();
+    if let Some(max) = offers.grant_window_max {
+        let _ = writeln!(
+            out,
+            "Grant duration: {} to {max}",
+            warden_broker_proto::Window::MIN
+        );
+    }
     let unreadable = |part| offers.unavailable.contains(&part);
+    let legacy = offers.grant_window_max.is_none();
 
     if unreadable(OfferPart::SshTargets) {
         out.push_str("SSH targets: could not be read\n");
     } else if !offers.ssh_targets.is_empty() {
         out.push_str("SSH targets:\n");
         for target in &offers.ssh_targets {
-            let _ = writeln!(out, "  {}", ssh_line(target));
+            let _ = writeln!(out, "  {}", ssh_line(target, legacy));
         }
     }
     if unreadable(OfferPart::ApiSecrets) {
@@ -139,14 +147,14 @@ pub fn render(offers: &Offers, repo: Option<&Repository>) -> String {
     } else if !offers.api_secrets.is_empty() {
         out.push_str("API secrets:\n");
         for secret in &offers.api_secrets {
-            let _ = writeln!(out, "  {}", api_line(secret));
+            let _ = writeln!(out, "  {}", api_line(secret, legacy));
         }
     }
     if unreadable(OfferPart::Github) {
         out.push_str("GitHub tokens: could not be read\n");
     } else if offers.github.configured {
-        let _ = match offers.github.max_window {
-            Some(window) => writeln!(out, "GitHub tokens: available, up to {}", window.label()),
+        let _ = match offers.github.max_window.filter(|_| legacy) {
+            Some(window) => writeln!(out, "GitHub tokens: available, up to {window}"),
             None => writeln!(out, "GitHub tokens: available"),
         };
         if let Some(default) = &offers.github.default_permissions {
@@ -163,7 +171,7 @@ pub fn render(offers: &Offers, repo: Option<&Repository>) -> String {
                 "  Extra permissions you may ask for (`warden request github --extra-permissions`): {}",
                 extras_text(&extras)
             );
-            if extras.split(',').any(is_sensitive_entry) {
+            if legacy && extras.split(',').any(is_sensitive_entry) {
                 out.push_str("  A sensitive extra permission is granted for 15m, 30m or 1h only\n");
             }
         }
@@ -238,15 +246,13 @@ const fn mode_text(mode: SshModeName) -> &'static str {
     }
 }
 
-fn ssh_line(target: &SshTargetOffer) -> String {
+fn ssh_line(target: &SshTargetOffer, legacy: bool) -> String {
     let users: Vec<String> = target.users.iter().map(ToString::to_string).collect();
-    let mut line = format!(
-        "{}: users {}, up to {}, {}",
-        target.name,
-        users.join(", "),
-        target.max_window.label(),
-        mode_text(target.mode)
-    );
+    let mut line = format!("{}: users {}", target.name, users.join(", "));
+    if legacy {
+        let _ = write!(line, ", up to {}", target.max_window);
+    }
+    let _ = write!(line, ", {}", mode_text(target.mode));
     if let Some(destination) = &target.destination {
         let host = sanitize(&destination.host);
         let _ = if host.contains(':') {
@@ -258,14 +264,16 @@ fn ssh_line(target: &SshTargetOffer) -> String {
     line
 }
 
-fn api_line(secret: &ApiSecretOffer) -> String {
+fn api_line(secret: &ApiSecretOffer, legacy: bool) -> String {
     let mut line = format!(
-        "{}: {} under {}, up to {}",
+        "{}: {} under {}",
         secret.name,
         sanitize(&secret.methods.join(", ")),
-        sanitize(&secret.path_prefix),
-        secret.max_window.label()
+        sanitize(&secret.path_prefix)
     );
+    if legacy {
+        let _ = write!(line, ", up to {}", secret.max_window);
+    }
     if let Some(origin) = &secret.origin {
         let _ = write!(line, ", {}", sanitize(origin));
     }

@@ -4,11 +4,11 @@ use axum::body::Body;
 use axum::http::Request;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use http_body_util::BodyExt as _;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use ssh_encoding::Encode as _;
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, HashAlg, PrivateKey};
 use tower::ServiceExt as _;
 use warden_broker_proto::github_permissions::PermissionSet;
@@ -122,7 +122,7 @@ impl TestBroker {
     /// If no key can be generated.
     #[must_use]
     pub fn pi_request(goal: &str, window: Window) -> CreateRequest {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
             .expect("subject key generation")
             .public_key()
             .to_openssh()
