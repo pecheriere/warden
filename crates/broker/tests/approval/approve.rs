@@ -42,14 +42,11 @@ async fn approve_page_shows_fingerprint_goal_target() {
         html.contains(&format!("ssh alice@pi ({PI_HOST}:22)")),
         "{html}"
     );
-    // Window picker: only windows up to the target's 1h max, requested 30m preselected.
-    assert!(html.contains(r#"name="window" value="15m">"#), "{html}");
+    assert!(html.contains(r#"data-window="15m""#), "{html}");
     assert!(
-        html.contains(r#"name="window" value="30m" checked>"#),
+        html.contains(r#"id="grant-window" type="text" value="30m""#),
         "{html}"
     );
-    assert!(html.contains(r#"name="window" value="1h">"#), "{html}");
-    assert!(!html.contains(r#"value="4h""#), "{html}");
     // Countdown data, external script only.
     assert!(html.contains(r#"data-remaining="600""#), "{html}");
     assert!(html.contains(r#"<script src="/static/warden.js" defer></script>"#));
@@ -77,7 +74,7 @@ async fn approve_applies_window_chosen_at_begin() {
     let before = stored_credentials(&broker).await;
     broker.clock.advance(42);
 
-    let begin = broker.begin_approval(&token, Window::M15).await;
+    let begin = broker.begin_approval(&token, Window::MAX).await;
     let (ceremony, credential) = TestBroker::sign(&mut auth, &begin);
     // A window smuggled into finish is ignored.
     let finish = broker
@@ -94,7 +91,7 @@ async fn approve_applies_window_chosen_at_begin() {
     let now = broker.clock.now();
     assert_eq!(now, TEST_START + 42);
     assert_eq!(view.not_before, now);
-    assert_eq!(view.not_after, now + 900);
+    assert_eq!(view.not_after, now + 31_536_000);
     let GrantAccess::Ssh(ssh) = &view.access else {
         panic!("expected an ssh grant");
     };
@@ -107,10 +104,13 @@ async fn approve_applies_window_chosen_at_begin() {
         .await
         .unwrap()
         .get(0);
-    assert_eq!(window, 900);
+    assert_eq!(window, 31_536_000);
 
     let cert = Certificate::from_openssh(&ssh.certificate).unwrap();
-    assert_eq!(cert.valid_before(), u64::try_from(now + 900).unwrap());
+    assert_eq!(
+        cert.valid_before(),
+        u64::try_from(now + 31_536_000).unwrap()
+    );
     assert_eq!(cert.valid_principals(), ["warden:pi:alice"]);
     assert_eq!(
         cert.key_id(),
@@ -141,28 +141,24 @@ async fn approve_applies_window_chosen_at_begin() {
 }
 
 #[tokio::test]
-async fn approve_rejects_window_over_target_max() {
+async fn approval_rejects_invalid_duration_and_rechecks_the_user() {
     let (broker, created, token) = pending().await;
     let mut auth = broker.enroll_soft_passkey().await;
 
-    let begin = broker.begin_approval(&token, Window::H4).await;
-    assert_eq!(begin.status, StatusCode::BAD_REQUEST, "{}", begin.body);
-    assert!(begin.body.contains("exceeds"), "{}", begin.body);
-
-    // The policy shrinks between begin and finish: the stored window is
-    // re-checked against the target fetched at approval time.
-    let begin = broker.begin_approval(&token, Window::H1).await;
-    let (ceremony, credential) = TestBroker::sign(&mut auth, &begin);
-    let mut pi = broker.backend.target("pi");
-    pi.max_window = Window::M30;
-    broker.backend.set_target(pi);
-    let finish = broker.finish_approval(&token, &ceremony, &credential).await;
-    assert_eq!(finish.status, StatusCode::CONFLICT, "{}", finish.body);
-    assert!(finish.body.contains("exceeds"), "{}", finish.body);
-    assert_eq!(grant_count(&broker).await, 0);
+    let target = broker.page_target_digest(&token).await;
+    for window in ["0m", "366d", "31s"] {
+        let begin = broker
+            .post_json(
+                &format!("/approve/{token}/begin"),
+                &serde_json::json!({ "window": window, "target": target }),
+            )
+            .await;
+        assert_eq!(begin.status, StatusCode::BAD_REQUEST, "{}", begin.body);
+        assert!(begin.body.contains("1m to 365d"), "{}", begin.body);
+    }
     assert_eq!(status(&broker, &created.id).await, RequestStatus::Pending);
 
-    // So does a user removed from the target.
+    // A user removed from policy still cannot be approved.
     let begin = broker.begin_approval(&token, Window::M30).await;
     let (ceremony, credential) = TestBroker::sign(&mut auth, &begin);
     let mut pi = broker.backend.target("pi");

@@ -261,7 +261,7 @@ fn request_release_validates_arguments() {
             "{what}"
         );
     }
-    // The commit and the goal are not optional, and the window is not chosen.
+    // A release needs a commit and goal and accepts the shared duration syntax.
     parse_release(&[good[0], good[1], "--goal", "Release 1.2.3"]).expect_err("no commit");
     parse_release(&[good[0], good[1], "--commit", COMMIT]).expect_err("no goal");
     parse_release(&[
@@ -274,7 +274,7 @@ fn request_release_validates_arguments() {
         "--for",
         "4h",
     ])
-    .expect_err("a release lasts a day");
+    .expect("a release can ask for 4h");
 }
 
 #[test]
@@ -286,6 +286,7 @@ fn request_release_sends_access() {
         repository,
         tag,
         commit,
+        window,
         goal,
         context,
     } = parse_release(&[
@@ -306,6 +307,7 @@ fn request_release_sends_access() {
         repository,
         tag,
         commit,
+        window,
         goal,
         context.session.clone(),
         None,

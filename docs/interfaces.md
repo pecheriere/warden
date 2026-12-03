@@ -62,7 +62,7 @@ stable API for other clients. The code is in
 | Route | Body | What it does |
 |---|---|---|
 | `GET /approve/{token}` | | The approval page for a pending request. |
-| `POST /approve/{token}/begin` | `{"window","target"}`: the chosen window, and the destination digest the page showed | Starts a passkey ceremony bound to the request and window. 409 if the destination changed. |
+| `POST /approve/{token}/begin` | `{"window","target"}`: the chosen window, and the destination digest the page showed | Starts a passkey ceremony bound to the request and the duration the owner chose. An invalid duration outside `1m` through `365d` returns 400. A changed destination returns 409. |
 | `POST /approve/{token}/finish` | `{"ceremony","credential"}` | Verifies the assertion, and makes the grant. |
 | `POST /approve/{token}/deny` | `{}` | Denies the request. Takes no passkey. |
 | `GET /pending` | | The pending requests, each with Approve… and Deny buttons. |
@@ -72,7 +72,7 @@ stable API for other clients. The code is in
 | `GET /grants` | | Active grants, with a Revoke button and live activity. |
 | `GET /grants/live` | | The live activity, as JSON, for the page to refresh. |
 | `POST /grants/{id}/revoke` | `{}` | Revokes a grant. Takes no passkey. |
-| `POST /grants/{id}/renew` | `{}` | For an active commit signing or GitHub token grant: makes a request of its agent for the same length (for a GitHub grant, for the same repositories, noting a rename as "<new> (approved as <old>)"), or as long as the server now allows, and returns its approval link as `{"link"}`. If that agent already has a request of that kind waiting, gives that one a new link instead. Approves nothing and takes no passkey: the grant keeps working until the owner approves the renewal on its page. 404 for any other grant, or one that has ended. |
+| `POST /grants/{id}/renew` | `{}` | For an active commit signing or GitHub token grant: makes a request of its agent for the same length (for a GitHub grant, for the same repositories, noting a rename as "<new> (approved as <old>)"), and returns its approval link as `{"link"}`. If that agent already has a request of that kind waiting, gives that one a new link instead. Approves nothing and takes no passkey: the grant keeps working until the owner approves the renewal on its page. The owner can edit the duration there. 404 for any other grant, or one that has ended. |
 | `GET /history` | | The latest 100 requests. |
 | `GET /enroll` | | The page for enrolling a passkey. |
 | `POST /enroll/begin` | `{"code","label"}` | Spends an enrollment code and starts registration. |

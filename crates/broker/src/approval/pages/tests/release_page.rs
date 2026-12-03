@@ -27,15 +27,17 @@ fn approve_page_shows_release_facts() {
         "sign and create tag v1.2.3",
         "sign example-1.2.3-SHA256SUMS",
         "publish the draft",
-        "For at most 1 day, and it ends when the last step is done.",
+        "Ends early when the last release step is done.",
         r#"href="https://github.com/example-owner/example-repo/compare/v1.2.2...0123456789abcdef0123456789abcdef01234567""#,
         r#"rel="noopener noreferrer""#,
     ] {
         assert!(html.contains(says), "{says}: {html}");
     }
     // One window, already chosen: there is nothing to pick.
-    assert_eq!(html.matches(r#"name="window""#).count(), 1, "{html}");
-    assert!(html.contains(r#"value="1d" checked>"#), "{html}");
+    assert!(
+        html.contains(r#"id="grant-window" type="text" value="1d""#),
+        "{html}"
+    );
     assert!(!html.contains("tag is already in place"), "{html}");
     assert!(!html.contains("Cut at 16 KiB"), "{html}");
 
@@ -125,12 +127,15 @@ fn approve_page_cut_note_follows_the_flag_not_the_text() {
 }
 
 #[test]
-fn approve_page_says_the_lifetime_once() {
+fn approve_page_shows_the_requested_release_duration() {
     let mut view = release_view(release_facts(Some(CHANGELOG)));
     view.request.window = Window::D7;
     let html = approve(&view, &LinkHosts::default(), NOW).into_string();
-    assert_eq!(html.matches("at most 1 day").count(), 1, "{html}");
-    assert!(!html.contains("Asked for"), "{html}");
+    assert!(
+        html.contains(r#"id="grant-window" type="text" value="7d""#),
+        "{html}"
+    );
+    assert!(html.contains("Asked for 7 days."), "{html}");
 }
 
 #[test]

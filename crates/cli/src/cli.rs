@@ -267,8 +267,8 @@ pub(crate) enum RequestKind {
         /// Unix account to log in as.
         #[arg(long)]
         user: UnixUser,
-        /// Window length: 15m, 30m, 1h or 4h.
-        #[arg(long = "for")]
+        /// Requested duration, 1m to 365d (for example 2h30m).
+        #[arg(long = "for", default_value = "15m")]
         window: Window,
         /// What the access is for, shown to the owner.
         #[arg(long)]
@@ -287,8 +287,8 @@ pub(crate) enum RequestKind {
         /// Limit the grant to this path prefix (default: the secret's).
         #[arg(long)]
         path: Option<String>,
-        /// Window length: 15m, 30m, 1h or 4h.
-        #[arg(long = "for")]
+        /// Requested duration, 1m to 365d (for example 2h30m).
+        #[arg(long = "for", default_value = "15m")]
         window: Window,
         /// What the access is for, shown to the owner.
         #[arg(long)]
@@ -296,12 +296,11 @@ pub(crate) enum RequestKind {
         #[command(flatten)]
         context: RequestContext,
     },
-    /// Commit signing by the broker's key, for much longer than other access: no
-    /// prompt per commit. A signature means warden signed the commit for this
+    /// Commit signing by the broker's key without a prompt per commit. A signature means warden signed the commit for this
     /// agent, not that anyone reviewed the change.
     Signing {
-        /// Window length: 1d, 7d, 30d or 90d, up to what the server allows.
-        #[arg(long = "for", default_value = "30d", value_parser = Window::commit_signing)]
+        /// Requested duration, 1m to 365d (for example 2h30m).
+        #[arg(long = "for", default_value = "30d")]
         window: Window,
         /// What the access is for, shown to the owner.
         #[arg(long)]
@@ -311,17 +310,15 @@ pub(crate) enum RequestKind {
     },
     /// GitHub tokens for git and gh, for the repositories named and with the
     /// permissions the owner approved (by default contents, pull requests and
-    /// issues), minted by the broker for an hour at a time, for much
-    /// longer than other access. git and gh also ask for this by themselves, for the
+    /// issues), minted by the broker for an hour at a time. git and gh also ask for
+    /// this by themselves, for the
     /// repository they work on, once set up with `warden setup github`.
     Github {
         /// The repositories, `owner/name`: at least one, at most 10.
         #[arg(required = true)]
         repositories: Vec<RepoName>,
-        /// Window length: 1d, 7d or 30d, up to what the server allows (30d unless
-        /// the extra permissions hold a sensitive one, which takes 15m, 30m or 1h
-        /// and defaults to 1h).
-        #[arg(long = "for", value_parser = Window::github_token_request)]
+        /// Requested duration, 1m to 365d (default 30d, or 15m with sensitive extras).
+        #[arg(long = "for")]
         window: Option<Window>,
         /// Permissions to ask for beyond the owner's default, as `name:level`
         /// joined with commas, such as `checks:read,actions:read`: only what the
@@ -336,7 +333,7 @@ pub(crate) enum RequestKind {
         context: RequestContext,
     },
     /// A release made by the broker: the owner approves one tag at one commit of
-    /// one repository on their phone, and the grant lasts a day. The broker holds
+    /// one repository on their phone. The broker holds
     /// the signing key and the GitHub App; the agent never sees either.
     Release {
         /// The repository, `owner/name`.
@@ -347,6 +344,9 @@ pub(crate) enum RequestKind {
         /// repository's default branch.
         #[arg(long)]
         commit: CommitId,
+        /// Requested duration, 1m to 365d (for example 2h30m).
+        #[arg(long = "for", default_value = "1d")]
+        window: Window,
         /// What the access is for, shown to the owner.
         #[arg(long)]
         goal: Goal,

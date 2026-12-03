@@ -87,7 +87,7 @@ fn unreachable_has_no_approve_button() {
     );
     assert!(!html.contains(r#"id="approve""#), "{html}");
     assert!(html.contains(r#"id="deny""#), "{html}");
-    assert!(!html.contains(r#"name="window""#), "{html}");
+    assert!(!html.contains(r#"id="grant-window""#), "{html}");
     assert!(!html.contains("Grant for"), "{html}");
     assert!(
         html.contains(r#"<p class="cannot" id="cannot-approve" role="alert">"#),

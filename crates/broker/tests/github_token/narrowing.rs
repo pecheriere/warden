@@ -169,7 +169,7 @@ async fn an_unknown_or_malformed_set_is_refused_without_echo() {
 }
 
 #[tokio::test]
-async fn a_stored_grant_with_a_sensitive_permission_for_longer_than_1h_does_not_mint() {
+async fn a_stored_grant_with_an_out_of_range_duration_does_not_mint() {
     let (broker, key, upstream) = configured_on_fake().await;
     allow(&broker, LEGACY, "workflows:write");
     approve_with_extras(
@@ -188,9 +188,9 @@ async fn a_stored_grant_with_a_sensitive_permission_for_longer_than_1h_does_not_
     ));
     let resp = mint_with(&broker, &key, sensitive_mint()).await;
     assert_eq!(resp.status, StatusCode::OK, "{}", resp.body);
-    // A row that says 7 days, as no approval makes it, does not.
+    // A row beyond the shared range cannot be used.
     sqlx::query("UPDATE grants SET window_secs = ?")
-        .bind(7 * 24 * 3600_i64)
+        .bind(366 * 24 * 3600_i64)
         .execute(&broker.state().pool)
         .await
         .unwrap();
@@ -198,14 +198,18 @@ async fn a_stored_grant_with_a_sensitive_permission_for_longer_than_1h_does_not_
     assert!(calls > before);
     let resp = mint_with(&broker, &key, sensitive_mint()).await;
     assert_eq!(resp.status, StatusCode::FORBIDDEN, "{}", resp.body);
-    assert!(resp.body.contains("sensitive permission"), "{}", resp.body);
+    assert!(
+        resp.body.contains("invalid stored grant duration"),
+        "{}",
+        resp.body
+    );
     assert_eq!(upstream.received().len(), calls, "GitHub was not asked");
     let refused = entries(&broker, "github_token_refused");
     assert!(
         refused.last().unwrap()["reason"]
             .as_str()
             .unwrap()
-            .contains("sensitive permission"),
+            .contains("invalid stored grant duration"),
         "{refused:?}"
     );
 }
@@ -229,16 +233,20 @@ async fn a_stored_grant_whose_not_after_column_alone_was_pushed_out_does_not_min
     let resp = mint_with(&broker, &key, sensitive_mint()).await;
     assert_eq!(resp.status, StatusCode::OK, "{}", resp.body);
     let refusals = entries(&broker, "github_token_refused").len();
-    // Only the column that decides whether the grant is active, by a week.
+    // Only the column that decides whether the grant is active, by more than a year.
     sqlx::query("UPDATE grants SET not_after = not_after + ?")
-        .bind(7 * 24 * 3600_i64)
+        .bind(366 * 24 * 3600_i64)
         .execute(&broker.state().pool)
         .await
         .unwrap();
     let calls = upstream.received().len();
     let resp = mint_with(&broker, &key, sensitive_mint()).await;
     assert_eq!(resp.status, StatusCode::FORBIDDEN, "{}", resp.body);
-    assert!(resp.body.contains("sensitive permission"), "{}", resp.body);
+    assert!(
+        resp.body.contains("invalid stored grant duration"),
+        "{}",
+        resp.body
+    );
     assert_eq!(upstream.received().len(), calls, "GitHub was not asked");
     let refused = entries(&broker, "github_token_refused");
     assert_eq!(refused.len(), refusals + 1, "{refused:?}");
@@ -246,7 +254,7 @@ async fn a_stored_grant_whose_not_after_column_alone_was_pushed_out_does_not_min
         refused.last().unwrap()["reason"]
             .as_str()
             .unwrap()
-            .contains("sensitive permission"),
+            .contains("invalid stored grant duration"),
         "{refused:?}"
     );
 }

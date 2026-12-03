@@ -91,7 +91,8 @@ defends against it.
   than the one displayed.** Approval needs a WebAuthn assertion from an
   enrolled passkey. The approval token is at least 128 bits of randomness,
   stored only as a SHA-256 hash, single use, tied to one request and expiring
-  with it. A request has one valid token at a time. The window cannot exceed what the target allows. An approval is
+  with it. A request has one valid token at a time. The owner can choose 1 minute through 365 days
+  for any grant. An approval is
   valid only on the approved target: the certificate's single principal is
   `warden:<target>:<user>`, which only that target's host maps to the account
   (see "Targets trust the CA, per target" below). See "Approval binding"
@@ -488,7 +489,7 @@ These were recorded during implementation and are accepted for this release.
 - **Certificates cannot be revoked before they expire, and open logins outlive
   them.** Revoking a grant stops new issuance and the CLI's use of it, but a
   certificate already issued stays valid on target hosts until it expires. The
-  windows are short (at most four hours) and each certificate is bound to a key
+  window is chosen by the owner (up to 365 days) and each certificate is bound to a key
   that exists only in the agent's memory, which limits new logins. It does not
   limit a login already open: `sshd` checks a certificate when it authenticates,
   so a session, and whatever it left running, continues after the window and after
@@ -921,14 +922,9 @@ the change.** What it gives is that the key cannot be copied off the agent's mac
 every signature is recorded, and that one agent can be cut off. An on-disk key on an agent's
 machine can then be deleted.
 
-**Why this is the one grant that can outlast 4 hours.** Other grants are short because the
-access is broad and has effects outside warden. A signature only says who made a commit,
-one rebase can need dozens, and a grant of 4 hours would mean a prompt every few hours for
-something the owner cannot judge anyway: the phone cannot show a trustworthy diff, because
-the agent would supply it. An approval per commit would be habit, not review, so it would
-add nothing. So a grant lasts 30 days by default, up to `WARDEN_COMMIT_SIGNING_MAX_WINDOW`.
-The windows in days are a separate set: a policy's `max_window` cannot name one, so a target
-or secret stays at 4 hours or less whatever the setting.
+The CLI asks for 30 days by default because a rebase can need many signatures.
+The owner chooses a duration between 1 minute and 365 days. For that duration the
+agent can obtain signatures without a further approval.
 
 What an attacker gets, and what stops it:
 
@@ -1091,16 +1087,16 @@ What an attacker gets, and what stops it:
   or `actions`), and every agent's token then holds it from the next request on. The sensitive
   permissions (`administration`, `workflows`, `secrets`, `environments`, `dependabot_secrets`,
   `repository_hooks`, `actions_variables` and every `organization_*` one) are out of the default: a `default_permissions` that
-  names one makes the App unusable and is refused as a field, not clipped, so no automatic or 30-day
+  names one makes the App unusable and is refused as a field, not clipped, so no automatic
   grant holds one, and GitHub still refuses a push that changes a workflow file, a token cannot read or
   write repository secrets, and it cannot create a webhook that would keep sending events after the grant
   ends. The risk moves to the owner's `extra_permissions`: a name listed there is a permission an agent
   may ask for with `--extra-permissions`, and then only for a grant the owner approves on the
   phone, which shows each extra and marks a sensitive one in red. The broker refuses a name
   outside the list, or above its listed level, before the owner is asked and again at each
-  view, begin and finish of the page. A grant holding a sensitive extra lasts 15 minutes, 30 minutes or
-  1 hour: the broker refuses a longer window at the request and at approval, and a renewal
-  keeps the extras and the short window. A mint may ask for fewer permissions than the grant
+  view, begin and finish of the page. An explicit request with a sensitive extra defaults to
+  15 minutes and the owner chooses the duration. A renewal starts with the previous approved
+  duration and keeps the extras. A mint may ask for fewer permissions than the grant
   holds and is refused (403) for one it does not hold, so an agent can only narrow a
   token. What an agent can hold is therefore the default set, plus extras the owner
   listed and approved for that grant. **An extra permission reaches a token only when the
@@ -1118,15 +1114,12 @@ What an attacker gets, and what stops it:
   than being passed over for another. An agent with a prompt-injected goal can ask for
   a listed sensitive extra, so the owner's allowlist and the goal on the phone are the
   controls: list only what an agent may need. Narrowing the allowlist does not end a grant
-  that is live: one holding a non-sensitive extra keeps minting for up to 30 days, and the
-  owner revokes it. A token minted at the end of a grant lives up to an hour more, so
-  access to a sensitive extra can last about 2 hours after approval (1 hour of grant and
-  1 hour of the last token). At each mint the broker reads the stored `window_secs`,
-  `not_before` and `not_after` of the grant, and the same bounds in its stored view, and refuses, with an audit entry, when a
-  grant that holds a sensitive permission spans more than 1 hour by any of them, in case a stored
-  row was changed. It does not check anything else about the row.
-  Refused requests for an extra outside the allowlist, a sensitive extra for a long window
-  and a second set of extras are in the audit log as `github_token_refused`. The approval is
+  that is live. It can mint under the approved permissions until expiry or revocation.
+  A token minted near expiry can remain usable for up to another hour. At each mint
+  the broker checks the stored duration and timestamp bounds and refuses, with an
+  audit entry, if those bounds put the grant outside the supported range.
+  Refusals for an extra outside the allowlist are recorded as `github_token_refused`.
+  Approval is
   refused when the installation does not hold the set, which the broker reads at each view,
   begin and finish of the page; a read it cannot make refuses too.
 - **Within a grant, the agent gets tokens with no prompt**, up to 60 an hour (UTC), per
@@ -1248,8 +1241,8 @@ This section covers the request, the approval and the tag, manifest and publish 
   step stays used. The read-only checks (the tag does not exist, the commit is still on the
   default branch) run before the claim, so a refusal there costs the owner nothing. The signing
   code is kept apart from commit signing: they share no key and no code but a unit error.
-- **One day, not renewable, passkey only.** An agent cannot approve its own request, and a new
-  request is a new approval.
+- **Time-bounded and passkey-approved.** The CLI asks for one day by default. The owner can
+  edit the duration. Further access after expiry needs a new approval.
 - **A step is claimed once.** Each step is claimed in one database statement before it is done,
   and a claim is never given back, so a repeat, a concurrent call or a retry after a failure does
   not do it twice, and a step that fails stays used. The claim also checks that the grant is not
@@ -1342,10 +1335,10 @@ limit and Funnel refusal. Neither asks the owner anything or gives any access.
 What it exposes, and why that is accepted:
 
 - **Any agent key gets the names and, by default, the destinations of what warden covers**:
-  for each SSH target its name, users, longest window, mode, host and port (a relay target's
+  for each SSH target its name, users, mode, host and port (a relay target's
   too, although the agent never connects there); for each API secret its name, origin,
-  methods, path prefix and longest window; whether a GitHub App is configured and its longest
-  window; whether commit signing and releases are available. An agent on the owner's host can
+  methods and path prefix; whether a GitHub App is configured; whether commit signing and
+  releases are available; and the shared maximum duration. An agent on the owner's host can
   already see the network and its own SSH configuration, so hiding addresses by default
   protects little, and the listing grants nothing: every request still needs the owner's
   passkey. A copied agent key gets the same list ([risk 9](security-assessment.md#ranked-risks)).

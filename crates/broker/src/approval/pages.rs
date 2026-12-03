@@ -8,9 +8,7 @@
 //! group of pages has its own submodule.
 
 use maud::{DOCTYPE, Markup, html};
-use warden_broker_proto::{
-    Access, AgentName, ApiGrant, CreateRequest, Fingerprint, GrantAccess, Window,
-};
+use warden_broker_proto::{Access, AgentName, ApiGrant, CreateRequest, Fingerprint, GrantAccess};
 
 use crate::policy::{ApiScope, SshMode};
 use crate::requests::{ActiveGrant, Destination, GithubPending};
@@ -36,14 +34,11 @@ pub use self::approve::approve;
 use self::end_states::{Chip, empty_icon, end_state_parts};
 pub use self::end_states::{cancelled, internal_error, not_found, not_pending, unavailable};
 pub use self::enroll::enroll;
-use self::format::{clock, ends, utc_parts};
+use self::format::{clock, ends, utc_parts, window_words};
 pub use self::grants::grants;
 pub use self::history::history;
 pub use self::pending::pending;
 use self::stated::stated_fields;
-
-/// Every window, shortest first.
-const WINDOWS: [Window; 4] = [Window::M15, Window::M30, Window::H1, Window::H4];
 
 /// The page of the header navigation a page is, marked `aria-current`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -291,50 +286,4 @@ fn grant_access(grant: &ActiveGrant) -> Markup {
         ),
         GrantAccess::Release(release) => release::grant_access(release, grant.release),
     }
-}
-
-/// A grant window in words for the window picker (`15 min`, `1 h`).
-const fn window_words(window: Window) -> &'static str {
-    match window {
-        Window::M15 => "15 min",
-        Window::M30 => "30 min",
-        Window::H1 => "1 h",
-        Window::H4 => "4 h",
-        Window::D1 => "1 day",
-        Window::D7 => "7 days",
-        Window::D30 => "30 days",
-        Window::D90 => "90 days",
-    }
-}
-
-/// The windows a grant of `destination` for `request` can have, shortest first. A
-/// GitHub token request whose extra permissions include a sensitive one has only the
-/// short ones, as approval enforces.
-fn windows_for(destination: &Destination, request: &CreateRequest) -> &'static [Window] {
-    match destination {
-        Destination::CommitSigning(_) => &Window::COMMIT_SIGNING,
-        Destination::GithubToken(_) => match &request.access {
-            Access::GithubToken(access) if access.has_sensitive_extra() => {
-                &Window::GITHUB_TOKEN_SENSITIVE
-            }
-            _ => &Window::GITHUB_TOKEN,
-        },
-        Destination::Release(_) => &Window::RELEASE,
-        Destination::Ssh(_) | Destination::Api(_) => &WINDOWS,
-    }
-}
-
-/// The window the picker starts on, from the `choices` the page offers (shortest
-/// first, none above `max`): the one asked for, else the shortest that covers it,
-/// else the longest offered. Creation and renewal never store a request for a
-/// sensitive extra with a window outside the short ones, so that case needs no word
-/// of its own.
-fn default_window(choices: &[Window], asked: Window, max: Window) -> Window {
-    let asked = asked.min(max);
-    choices
-        .iter()
-        .copied()
-        .find(|w| *w >= asked)
-        .or_else(|| choices.last().copied())
-        .unwrap_or(asked)
 }

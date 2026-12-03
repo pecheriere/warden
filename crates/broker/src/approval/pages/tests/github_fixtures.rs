@@ -47,7 +47,6 @@ pub(super) fn github_token_policy() -> GithubTokenPolicy {
     GithubTokenPolicy {
         app_id: "123456".to_owned(),
         installation_id: 7_654_321,
-        max_window: Window::D30,
     }
 }
 
@@ -231,8 +230,7 @@ pub(super) fn also_live_view() -> crate::requests::PendingView {
 
 /// The approval page of a request for `REPO` with the extras `extras` (written form,
 /// with `metadata:read`) on top of the legacy default. A request for 30 days, as an
-/// agent's usual one; for 30 minutes when an extra is sensitive, which the broker
-/// accepts for no longer than an hour.
+/// agent's usual one, or 30 minutes when an extra is sensitive.
 pub(super) fn extras_view(extras: &str) -> crate::requests::PendingView {
     let extras = PermissionSet::parse(extras).unwrap();
     let default = PermissionSet::legacy();

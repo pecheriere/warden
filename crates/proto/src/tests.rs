@@ -137,35 +137,58 @@ fn goal_edge_format_chars_are_rejected_not_trimmed() {
 }
 
 #[test]
-fn window_roundtrip_and_secs() {
-    let w: Window = serde_json::from_str("\"30m\"").unwrap();
-    assert_eq!(w, Window::M30);
-    assert_eq!(w.secs(), 1800);
-    assert_eq!(serde_json::to_string(&w).unwrap(), "\"30m\"");
-    assert_eq!("15m".parse::<Window>().unwrap().secs(), 900);
-    assert_eq!("1h".parse::<Window>().unwrap().secs(), 3600);
-    assert_eq!("4h".parse::<Window>().unwrap().secs(), 14400);
-    assert!("2h".parse::<Window>().is_err());
-    assert!(serde_json::from_str::<Window>("\"2h\"").is_err());
-    assert!(Window::M15 < Window::M30 && Window::H1 < Window::H4);
+fn window_roundtrips_with_legacy_wire_spellings_and_new_durations() {
+    for (text, secs) in [
+        ("1m", 60),
+        ("15m", 900),
+        ("30m", 1800),
+        ("1h", 3600),
+        ("4h", 14_400),
+        ("1d", 86_400),
+        ("7d", 604_800),
+        ("30d", 2_592_000),
+        ("90d", 7_776_000),
+        ("1d2h3m", 93_780),
+        ("365d", 31_536_000),
+    ] {
+        let json = format!("\"{text}\"");
+        let parsed = text.parse::<Window>().unwrap();
+        assert_eq!(Window::from_secs(secs).unwrap(), parsed);
+        assert_eq!(parsed.secs(), u64::try_from(secs).unwrap());
+        assert_eq!(serde_json::from_str::<Window>(&json).unwrap(), parsed);
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), json);
+    }
+    assert_eq!("24h".parse(), Ok(Window::D1));
+    assert!("59m".parse::<Window>().unwrap() < Window::H1);
 }
 
 #[test]
-fn day_windows_are_for_commit_signing_only() {
-    // Every policy's `max_window` is parsed with `FromStr`.
-    for text in ["1d", "7d", "30d", "90d"] {
-        assert!(text.parse::<Window>().is_err(), "{text}");
-        let window = Window::commit_signing(text).unwrap();
-        assert!(window.is_commit_signing());
-        assert!(window > Window::H4, "a limit of 4h must refuse {text}");
-        assert_eq!(
-            serde_json::from_str::<Window>(&format!("\"{text}\"")).unwrap(),
-            window
-        );
+fn window_rejects_out_of_range_or_invalid_durations() {
+    for text in [
+        "",
+        "0m",
+        "59s",
+        "-1m",
+        "+1m",
+        "2",
+        "2H",
+        "1.5h",
+        " 1h",
+        "1h ",
+        "1m2h",
+        "1h1h",
+        "365d1m",
+        "366d",
+        "4294967296m",
+        "4294967295d",
+    ] {
+        assert!(text.parse::<Window>().is_err(), "{text:?}");
+        let value = serde_json::Value::String(text.to_owned());
+        assert!(serde_json::from_value::<Window>(value).is_err(), "{text:?}");
     }
-    assert!(Window::commit_signing("4h").is_err());
-    assert!(!Window::H4.is_commit_signing());
-    assert_eq!(Window::D30.secs(), 30 * 86_400);
+    for secs in [-1, 0, 59, 61, 31_536_060, i64::MAX] {
+        assert!(Window::from_secs(secs).is_err(), "{secs}");
+    }
 }
 
 #[test]
@@ -559,38 +582,6 @@ fn github_token_grant_serde_shape() {
 }
 
 #[test]
-fn github_token_window_parser() {
-    for text in ["1d", "7d", "30d"] {
-        let window = Window::github_token(text).unwrap();
-        assert!(window.is_github_token());
-        assert!(Window::GITHUB_TOKEN.contains(&window));
-    }
-    for text in ["90d", "4h", "30D", " 30d", ""] {
-        assert!(Window::github_token(text).is_err(), "{text:?}");
-    }
-    assert!(!Window::D90.is_github_token());
-    for (text, window) in [
-        ("15m", Window::M15),
-        ("30m", Window::M30),
-        ("1h", Window::H1),
-    ] {
-        assert_eq!(Window::github_token_request(text).unwrap(), window);
-        assert!(window.is_github_token_sensitive());
-    }
-    for text in ["1d", "7d", "30d"] {
-        assert_eq!(
-            Window::github_token_request(text).unwrap(),
-            Window::github_token(text).unwrap()
-        );
-    }
-    for text in ["4h", "90d", "", "2d"] {
-        assert!(Window::github_token_request(text).is_err(), "{text:?}");
-    }
-    assert!(!Window::H4.is_github_token());
-    assert_eq!(Window::GITHUB_TOKEN_DEFAULT, Window::D30);
-}
-
-#[test]
 fn github_token_response_debug_redacts() {
     let response = GithubTokenResponse {
         token: "ghs_supersecretvalue".to_owned(),
@@ -674,22 +665,5 @@ fn release_access_refuses_bad_fields() {
         r#"{"kind":"release","repository":"example-owner/r","tag":"v1.2.3"}"#.to_owned(),
     ] {
         assert!(serde_json::from_str::<Access>(&bad).is_err(), "{bad}");
-    }
-}
-
-#[test]
-fn release_window_is_one_day_only() {
-    assert_eq!(Window::RELEASE, [Window::D1]);
-    assert!(Window::D1.is_release());
-    for other in [
-        Window::M15,
-        Window::M30,
-        Window::H1,
-        Window::H4,
-        Window::D7,
-        Window::D30,
-        Window::D90,
-    ] {
-        assert!(!other.is_release(), "{other:?}");
     }
 }

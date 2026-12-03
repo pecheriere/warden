@@ -19,12 +19,12 @@ use warden_broker_proto::{
 /// What `what` of a release request is for, to complete "a request …".
 pub(crate) const SUBJECT: &str = "for a release";
 
-/// The request for the release of `tag` at `commit` in `repository`. A release grant
-/// lasts a day and is not renewable, so there is no window to choose.
+/// The request for the release of `tag` at `commit` in `repository`.
 pub(crate) fn release_request(
     repository: RepoName,
     tag: ReleaseTag,
     commit: CommitId,
+    window: Window,
     goal: Goal,
     session: Option<SessionLabel>,
     link: Option<SessionLink>,
@@ -36,7 +36,7 @@ pub(crate) fn release_request(
             tag,
             commit,
         },
-        window: Window::D1,
+        window,
         session,
         link,
     }

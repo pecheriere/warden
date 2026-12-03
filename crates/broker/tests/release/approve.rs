@@ -23,7 +23,7 @@ fn release() -> warden_broker_proto::CreateRequest {
             tag: ReleaseTag::try_from(TAG.to_owned()).unwrap(),
             commit: HEAD.to_owned().try_into().unwrap(),
         },
-        window: Window::D1,
+        window: Window::MAX,
         session: None,
         link: None,
     }
@@ -57,12 +57,12 @@ async fn approve_creates_grant_and_steps_row() {
     let (_, token) = h.broker.create_request("build-agent", release()).await;
     let page = h.broker.get(&format!("/approve/{token}")).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    let done = h.broker.approve(&token, Window::D1).await;
+    let done = h.broker.approve(&token, Window::MIN).await;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
-    assert!(done.body.contains("Approved for 1d"), "{}", done.body);
+    assert!(done.body.contains("Approved for 1m"), "{}", done.body);
 
     let grant = grant_view(&h).await;
-    assert_eq!(grant.not_after - grant.not_before, 86_400);
+    assert_eq!(grant.not_after - grant.not_before, 60);
     let GrantAccess::Release(release) = grant.access else {
         panic!("expected a release grant");
     };

@@ -24,7 +24,7 @@ use crate::proxy::CallInfo;
 use crate::relay::{LiveSessionInfo, RelayEndpoint};
 use crate::requests::{
     ActiveGrant, AuditOutcome, BACKEND_UNAVAILABLE, Destination, GITHUB_UNAVAILABLE, PendingView,
-    RELAY_NOT_CONFIGURED, RequestError, sha256_hex, window_label,
+    RELAY_NOT_CONFIGURED, RequestError, sha256_hex,
 };
 
 use self::passkeys::{ApprovalBinding, PasskeyError};
@@ -174,7 +174,7 @@ async fn require_same_origin_json(
 
 #[derive(Deserialize)]
 struct BeginApproval {
-    window: Window,
+    window: String,
     /// Destination digest the page was rendered with.
     target: String,
 }
@@ -484,15 +484,8 @@ fn internal_page(context: &str, error: &dyn std::fmt::Display) -> Response {
 
 // --- approval ---------------------------------------------------------------
 
-/// Whether the policy as it is now still allows `view`'s request for
-/// `window`, on a broker whose relay is `relay`.
-fn check_policy(
-    view: &PendingView,
-    window: Window,
-    relay: Option<&RelayEndpoint>,
-) -> Result<(), String> {
-    view.destination
-        .check_request_window(window, &view.request.access)?;
+/// Whether the current destination policy still allows the requested access.
+fn check_policy(view: &PendingView, relay: Option<&RelayEndpoint>) -> Result<(), String> {
     match (&view.request.access, &view.destination) {
         (Access::Ssh { user, .. }, Destination::Ssh(target)) => check_ssh(target, user, relay),
         (Access::Api { .. }, Destination::Api(policy)) => {
@@ -560,13 +553,17 @@ async fn approve_begin(
     if body.target != destination_digest {
         return json_error(StatusCode::CONFLICT, DESTINATION_CHANGED);
     }
-    if let Err(message) = check_policy(&view, body.window, state.requests.relay()) {
+    let window = match body.window.parse::<Window>() {
+        Ok(window) => window,
+        Err(error) => return json_error(StatusCode::BAD_REQUEST, error.to_string()),
+    };
+    if let Err(message) = check_policy(&view, state.requests.relay()) {
         return json_error(StatusCode::BAD_REQUEST, message);
     }
     let binding = ApprovalBinding {
         request_id: view.id,
         token_hash: sha256_hex(&token),
-        window: body.window,
+        window,
         fingerprint: view.fingerprint,
         destination_digest,
         request_expires_at: view.expires_at,
@@ -617,7 +614,7 @@ async fn approve_finish(
     // The policy was fetched fresh by `pending_for_token`; the window is the
     // one stored when the ceremony began.
     let relay = state.requests.relay();
-    if let Err(message) = check_policy(&view, binding.window, relay) {
+    if let Err(message) = check_policy(&view, relay) {
         return json_error(
             StatusCode::CONFLICT,
             format!("policy changed since this page loaded: {message}"),
@@ -663,7 +660,7 @@ async fn approve_finish(
         Err(e) => return request_error(&e),
     }
     tracing::info!(request = %view.id, grant = %grant_id, "request approved");
-    done(format!("Approved for {}.", window_label(binding.window)))
+    done(format!("Approved for {}.", binding.window))
 }
 
 /// Why a ceremony bound to `binding` found its request no longer pending at `now`.

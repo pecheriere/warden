@@ -10,7 +10,6 @@ use std::path::{Component, Path, PathBuf};
 use rustix::fs::{Mode, OFlags};
 use secrecy::SecretString;
 use url::Url;
-use warden_broker_proto::Window;
 use zeroize::Zeroizing;
 
 use crate::notify::{ChannelKind, ChannelList, parse_channels};
@@ -312,9 +311,6 @@ pub struct Config {
     /// pending limit) and `WARDEN_REQUEST_LIMIT_WINDOW_SECS` (default 600, 60
     /// to 3600).
     pub requests: RequestLimits,
-    /// `WARDEN_COMMIT_SIGNING_MAX_WINDOW`, default `30d`: the longest commit
-    /// signing grant the server allows, `1d`, `7d`, `30d` or `90d`.
-    pub commit_signing_max_window: Window,
     /// `WARDEN_COMMIT_SIGNING_MAX_PER_DAY`, default 5000, 1 to 1000000: signatures per
     /// commit signing grant per UTC day.
     pub commit_signing_max_per_day: u32,
@@ -324,9 +320,6 @@ pub struct Config {
     /// `WARDEN_RELAY_MAX_SESSIONS_PER_DAY`, default 1000, 1 to 1000000: relay sessions
     /// per relay grant per UTC day.
     pub relay_max_sessions_per_day: u32,
-    /// `WARDEN_GITHUB_TOKEN_MAX_WINDOW`, default `30d`: the longest GitHub token
-    /// grant the server allows, `1d`, `7d` or `30d`.
-    pub github_token_max_window: Window,
     /// `WARDEN_REQUEST_LINK_HOSTS`: the hosts a request may link to. Unset, no
     /// request may carry a link.
     pub link_hosts: LinkHosts,
@@ -486,27 +479,17 @@ fn request_limits(
     Ok(limits)
 }
 
-/// The longest commit signing grant and its signatures per day, from the environment.
-fn commit_signing_limits(
+/// The number of commit signing operations per grant per UTC day.
+fn commit_signing_max_per_day(
     get: &impl Fn(&'static str) -> Option<String>,
-) -> Result<(Window, u32), ConfigError> {
-    let window = get("WARDEN_COMMIT_SIGNING_MAX_WINDOW").map_or(
-        Ok(Window::COMMIT_SIGNING_DEFAULT),
-        |raw| {
-            Window::commit_signing(raw.trim()).map_err(|_| ConfigError::Invalid {
-                var: "WARDEN_COMMIT_SIGNING_MAX_WINDOW",
-                reason: "must be 1d, 7d, 30d or 90d",
-            })
-        },
-    )?;
-    let per_day = bounded_u32(
+) -> Result<u32, ConfigError> {
+    bounded_u32(
         get,
         "WARDEN_COMMIT_SIGNING_MAX_PER_DAY",
         1..=1_000_000,
         "must be a whole number from 1 to 1000000",
         crate::requests::SIGNATURES_PER_DAY,
-    )?;
-    Ok((window, per_day))
+    )
 }
 
 /// The proxied calls per API grant and the relay sessions per relay grant allowed in
@@ -529,20 +512,6 @@ fn daily_use_limits(
         crate::requests::SESSIONS_PER_DAY,
     )?;
     Ok((calls, sessions))
-}
-
-/// The longest GitHub token grant, from the environment. Unlike most settings, one
-/// that is set and empty is refused instead of read as unset: it bounds how long an
-/// agent may hold access, so a mistake must not fall back to the default.
-fn github_token_max_window(
-    get: &impl Fn(&'static str) -> Option<String>,
-) -> Result<Window, ConfigError> {
-    get("WARDEN_GITHUB_TOKEN_MAX_WINDOW").map_or(Ok(Window::GITHUB_TOKEN_DEFAULT), |raw| {
-        Window::github_token(raw.trim()).map_err(|_| ConfigError::Invalid {
-            var: "WARDEN_GITHUB_TOKEN_MAX_WINDOW",
-            reason: "must be 1d, 7d or 30d",
-        })
-    })
 }
 
 /// The secret in the file at `path`, which `var` names: one line, without its
@@ -681,9 +650,8 @@ impl Config {
 
         let proxy = proxy_limits(&get)?;
         let requests = request_limits(&get)?;
-        let (commit_signing_max_window, commit_signing_max_per_day) = commit_signing_limits(&get)?;
+        let commit_signing_max_per_day = commit_signing_max_per_day(&get)?;
         let (proxy_max_calls_per_day, relay_max_sessions_per_day) = daily_use_limits(&get)?;
-        let github_token_max_window = github_token_max_window(&lookup)?;
         let link_hosts = get("WARDEN_REQUEST_LINK_HOSTS")
             .map_or_else(
                 || Ok(LinkHosts::default()),
@@ -730,11 +698,9 @@ impl Config {
             notify,
             proxy,
             requests,
-            commit_signing_max_window,
             commit_signing_max_per_day,
             proxy_max_calls_per_day,
             relay_max_sessions_per_day,
-            github_token_max_window,
             link_hosts,
             relay,
             body_read_timeout: BodyReadTimeout::default(),

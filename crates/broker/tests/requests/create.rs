@@ -57,18 +57,14 @@ async fn api_request_is_stored_and_rings_without_the_secret() {
 }
 
 #[tokio::test]
-async fn api_window_over_max_rejected() {
+async fn api_can_request_the_shared_maximum() {
     let h = harness().await;
-    // The `github` item allows at most 30m.
-    let err = h
-        .requests
-        .create(&agent("bot"), api_request("github", Window::H1))
-        .await
-        .unwrap_err();
-    assert!(matches!(err, RequestError::Rejected(_)), "{err:?}");
-    assert_eq!(message(&err), "window 1h exceeds max 30m for secret github");
-    assert_eq!(row_count(&h.pool, "requests").await, 0);
-    assert_eq!(h.capture.rung(), [] as [warden_broker::notify::Doorbell; 0]);
+    let req = api_request("github", Window::MAX);
+    let created = h.requests.create(&agent("bot"), req).await.unwrap();
+    let token = CapturingNotifier::token(&h.capture.next().await);
+    let pending = h.requests.pending_for_token(&token).await.unwrap();
+    assert_eq!(pending.id, created.id);
+    assert_eq!(pending.request.window, Window::MAX);
 }
 
 #[tokio::test]
@@ -182,23 +178,6 @@ async fn create_rejects_user_not_allowed() {
         .unwrap_err();
     assert!(matches!(err, RequestError::Rejected(_)), "{err:?}");
     assert_eq!(message(&err), "user root not allowed for target pi");
-    assert_eq!(row_count(&h.pool, "requests").await, 0);
-    assert_eq!(h.capture.rung(), [] as [warden_broker::notify::Doorbell; 0]);
-}
-
-#[tokio::test]
-async fn create_rejects_window_over_max() {
-    let h = harness().await;
-    let err = h
-        .requests
-        .create(
-            &agent("bot"),
-            ssh_request("pi", "alice", Window::H4, &ed25519_public()),
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(err, RequestError::Rejected(_)), "{err:?}");
-    assert_eq!(message(&err), "window 4h exceeds max 1h for target pi");
     assert_eq!(row_count(&h.pool, "requests").await, 0);
     assert_eq!(h.capture.rung(), [] as [warden_broker::notify::Doorbell; 0]);
 }
