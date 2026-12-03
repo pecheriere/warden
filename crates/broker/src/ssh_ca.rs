@@ -1,7 +1,7 @@
 //! SSH certificate issuance: signs short-lived user certificates with the CA key.
 
 use ssh_key::certificate::{Builder, CertType};
-use ssh_key::rand_core::{OsRng, RngCore};
+
 use ssh_key::{Algorithm, Certificate, PublicKey};
 use thiserror::Error;
 use warden_broker_proto::{AgentName, Id, TargetName, UnixUser};
@@ -42,6 +42,9 @@ pub enum CaError {
         /// Requested expiry, Unix seconds.
         not_after: i64,
     },
+    /// The OS could not supply randomness for the certificate.
+    #[error("OS random number generator unavailable")]
+    Randomness,
     /// Building or signing the certificate failed.
     /// (Not a `#[source]`: `ssh_key::Error` only implements `Error` with the
     /// `std` feature, which stays off, see the workspace manifest.)
@@ -79,7 +82,8 @@ pub fn key_id(agent: &AgentName, grant_id: &Id) -> String {
 /// # Errors
 /// [`CaError::UnsupportedSubjectKey`] for a non-Ed25519 subject key,
 /// [`CaError::NotInFuture`] if `not_after <= now`, and [`CaError::Sign`] if
-/// the certificate cannot be built or signed.
+/// the certificate cannot be built or signed, or [`CaError::Randomness`]
+/// when the OS cannot supply random bytes.
 pub fn issue(ca: &crate::policy::CaKey, input: &IssueInput<'_>) -> Result<Certificate, CaError> {
     if input.public_key.algorithm() != Algorithm::Ed25519 {
         return Err(CaError::UnsupportedSubjectKey(
@@ -100,14 +104,18 @@ pub fn issue(ca: &crate::policy::CaKey, input: &IssueInput<'_>) -> Result<Certif
     // Saturating, never negative; `valid_after < valid_before` since `now < not_after`.
     let valid_after = u64::try_from(input.now.saturating_sub(BACKDATE_SECS).max(0)).unwrap_or(0);
 
-    let mut builder = Builder::new_with_random_nonce(
-        &mut OsRng,
+    let mut nonce = [0; Builder::RECOMMENDED_NONCE_SIZE];
+    let mut serial = [0; size_of::<u64>()];
+    getrandom::fill(&mut nonce).map_err(|_| CaError::Randomness)?;
+    getrandom::fill(&mut serial).map_err(|_| CaError::Randomness)?;
+    let mut builder = Builder::new(
+        nonce,
         input.public_key.key_data().clone(),
         valid_after,
         valid_before,
     )?;
     builder
-        .serial(OsRng.next_u64())?
+        .serial(u64::from_le_bytes(serial))?
         .cert_type(CertType::User)?
         .key_id(key_id(input.agent, input.grant_id))?
         .valid_principal(principal(input.target, input.user))?
@@ -117,6 +125,7 @@ pub fn issue(ca: &crate::policy::CaKey, input: &IssueInput<'_>) -> Result<Certif
 
 #[cfg(test)]
 mod tests {
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use ssh_key::{Algorithm, PrivateKey};
 
     use super::*;
@@ -136,14 +145,15 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let ca =
-                CaKey::new(PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap()).unwrap();
+                CaKey::new(PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap())
+                    .unwrap();
             Self {
                 ca,
                 agent: AgentName::try_from("bot-laptop".to_owned()).unwrap(),
                 grant: Id::random(),
                 target: TargetName::try_from("pi".to_owned()).unwrap(),
                 user: UnixUser::try_from("alice".to_owned()).unwrap(),
-                subject: PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+                subject: PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
                     .unwrap()
                     .public_key()
                     .clone(),
@@ -226,7 +236,7 @@ mod tests {
         let fingerprint = f.ca.public_key().fingerprint(ssh_key::HashAlg::Sha256);
         cert.validate_at(u64::try_from(NOW).unwrap(), &[fingerprint])
             .unwrap();
-        let other = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let other = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let wrong = other.public_key().fingerprint(ssh_key::HashAlg::Sha256);
         assert!(
             cert.validate_at(u64::try_from(NOW).unwrap(), &[wrong])

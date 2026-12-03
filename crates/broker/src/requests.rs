@@ -21,8 +21,8 @@ use sqlx::{Row as _, SqlitePool};
 use url::Url;
 use warden_broker_proto::github_permissions::PermissionSet;
 use warden_broker_proto::{
-    Access, AgentName, CreateRequest, Fingerprint, GithubTokenGrant, GrantAccess, GrantView, Id,
-    TargetName, UnixUser, Window,
+    AgentName, CreateRequest, Fingerprint, GithubTokenGrant, GrantAccess, GrantView, Id,
+    TargetName, UnixUser,
 };
 
 use crate::agents::AgentError;
@@ -297,52 +297,6 @@ impl Destination {
             Self::Release(policy) => policy.digest(),
         }
     }
-
-    /// Longest window the policy allows.
-    #[must_use]
-    pub const fn max_window(&self) -> Window {
-        match self {
-            Self::Ssh(target) => target.max_window,
-            Self::Api(policy) => policy.max_window,
-            Self::CommitSigning(policy) => policy.max_window,
-            Self::GithubToken(policy) => policy.max_window,
-            Self::Release(_) => Window::D1,
-        }
-    }
-
-    /// Whether the policy allows granting `window` for a request for `access`:
-    /// [`Self::check_window`], except that a GitHub token request whose extra
-    /// permissions include a sensitive one is granted only for a short window.
-    ///
-    /// # Errors
-    /// Why not.
-    pub fn check_request_window(&self, window: Window, access: &Access) -> Result<(), String> {
-        match (self, access) {
-            (Self::GithubToken(policy), Access::GithubToken(github)) => {
-                github_token::check_window_for(window, policy.max_window, github)
-            }
-            _ => self.check_window(window),
-        }
-    }
-
-    /// Whether the policy allows granting `window`.
-    ///
-    /// # Errors
-    /// Why not, as `window 4h exceeds max 1h for secret github`.
-    pub fn check_window(&self, window: Window) -> Result<(), String> {
-        let subject = match self {
-            Self::Ssh(target) => format!("target {}", target.name),
-            Self::Api(policy) => format!("secret {}", policy.name),
-            Self::CommitSigning(policy) => {
-                return commit_signing::check_window(window, policy.max_window);
-            }
-            Self::GithubToken(policy) => {
-                return github_token::check_window(window, policy.max_window);
-            }
-            Self::Release(_) => return release::check_window(window),
-        };
-        check_window(window, self.max_window(), &subject)
-    }
 }
 
 /// What the approval page shows for a pending request.
@@ -481,17 +435,12 @@ pub struct Requests {
     limits: RequestLimits,
     /// What has been recorded and told about refusals under `limits`.
     refusals: Arc<Refusals>,
-    /// Longest commit signing grant the server allows. With GitHub token grants, the
-    /// only grants allowed to outlast 4 hours: see `docs/threat-model.md`.
-    commit_signing_max: Window,
     /// Signatures per commit signing grant per UTC day.
     commit_signing_per_day: u32,
     /// Proxied calls per API grant per UTC day.
     proxy_calls_per_day: u32,
     /// Relay sessions per relay grant per UTC day.
     relay_sessions_per_day: u32,
-    /// Longest GitHub token grant the server allows.
-    github_token_max: Window,
     /// GitHub tokens per agent per hour.
     github_token_per_hour: u32,
     /// What has been recorded of refusals to sign.
@@ -586,11 +535,9 @@ impl Requests {
             recorded_change: Arc::default(),
             limits: RequestLimits::default(),
             refusals: Arc::default(),
-            commit_signing_max: Window::COMMIT_SIGNING_DEFAULT,
             commit_signing_per_day: SIGNATURES_PER_DAY,
             proxy_calls_per_day: CALLS_PER_DAY,
             relay_sessions_per_day: SESSIONS_PER_DAY,
-            github_token_max: Window::GITHUB_TOKEN_DEFAULT,
             github_token_per_hour: MINTS_PER_HOUR,
             signing_refusals,
             github_refusals,
@@ -709,19 +656,6 @@ pub(crate) fn github_extras_of(
         .map_err(|_| RequestError::Corrupt("a grant's extra permissions".to_owned()))
 }
 
-/// Refuse a `window` longer than `max`, the limit of `subject` (`target pi`,
-/// `secret github`).
-fn check_window(window: Window, max: Window, subject: &str) -> Result<(), String> {
-    if window > max {
-        return Err(format!(
-            "window {} exceeds max {} for {subject}",
-            window_label(window),
-            window_label(max),
-        ));
-    }
-    Ok(())
-}
-
 fn check_ed25519(public_key: &str) -> Result<(), RequestError> {
     let key = ssh_key::PublicKey::from_openssh(public_key).map_err(|_| {
         RequestError::Rejected("public_key must be an OpenSSH ssh-ed25519 public key".to_owned())
@@ -748,12 +682,6 @@ fn approval_token() -> Result<String, RequestError> {
 #[must_use]
 pub fn sha256_hex(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
-}
-
-/// The wire spelling of `window` (`15m`, `30m`, `1h`, `4h`, `1d`, `7d`, `30d`, `90d`).
-#[must_use]
-pub const fn window_label(window: Window) -> &'static str {
-    window.label()
 }
 
 #[cfg(test)]

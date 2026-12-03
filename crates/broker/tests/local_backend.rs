@@ -12,8 +12,8 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::json;
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, Certificate, HashAlg, LineEnding, PrivateKey};
 use warden_broker::audit::AuditLog;
 use warden_broker::policy::LocalBackend;
@@ -25,7 +25,7 @@ mod local_backend_support;
 use local_backend_support::{CREDENTIAL, Files, api_entry, backend_audit, chmod};
 
 fn host_key_line() -> String {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .unwrap()
         .public_key()
         .to_openssh()
@@ -105,7 +105,7 @@ async fn api_flow_request_approve_call_redact() {
 #[tokio::test]
 async fn ssh_flow_signs_with_the_local_ca() {
     let files = Files::new();
-    let ca = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let ca = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     files.secret("ssh-ca", &ca.to_openssh(LineEnding::LF).unwrap());
     files.policy(&format!(
         r#"

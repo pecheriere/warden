@@ -173,9 +173,9 @@ impl OnePasswordConnect {
 
 #[cfg(test)]
 mod tests {
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use secrecy::SecretString;
     use serde_json::json;
-    use ssh_key::rand_core::OsRng;
     use ssh_key::{Algorithm, LineEnding, PrivateKey};
     use url::Url;
     use wiremock::matchers::{header, method, path};
@@ -306,7 +306,7 @@ mod tests {
 
     #[tokio::test]
     async fn ca_loads_and_only_its_public_fingerprint_comes_back() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let pem = key.to_openssh(LineEnding::LF).unwrap().to_string();
         let server = with_vault().await;
         answer(&server, ITEMS, 200, ca_summary()).await;
@@ -348,7 +348,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_commit_signing_key_loads_and_is_never_quoted() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let pem = key.to_openssh(LineEnding::LF).unwrap().to_string();
         let summary = json!([{"id": "cs1", "title": "warden-commit-signing", "tags": ["warden:commit-signing"]}]);
         let server = with_vault().await;
@@ -388,7 +388,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_ca_key_cannot_also_be_the_commit_signing_key() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let pem = key.to_openssh(LineEnding::LF).unwrap().to_string();
         // One item tagged for both.
         let both = json!([{
@@ -414,7 +414,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_ca_that_cannot_be_used_refuses_the_commit_signing_key() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let pem = key.to_openssh(LineEnding::LF).unwrap().to_string();
         let signing = json!({"id": "cs1", "title": "s", "tags": ["warden:commit-signing"]});
         let ca = |id: &str| json!({"id": id, "title": id, "tags": ["warden:ssh-ca"]});
@@ -477,7 +477,7 @@ mod tests {
 
     #[tokio::test]
     async fn no_ca_with_a_certificate_target_is_missing() {
-        let host_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+        let host_key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
             .unwrap()
             .public_key()
             .to_openssh()

@@ -81,10 +81,10 @@ fn every_pending_card_has_a_heading_under_the_page_title() {
 }
 
 #[test]
-fn selected_segment_border_keeps_three_to_one_in_both_modes() {
+fn selected_duration_preset_border_keeps_three_to_one_in_both_modes() {
     assert!(
-        STYLESHEET.contains(".seg input:checked+label{background:var(--raised);color:var(--ink);border-color:var(--primary);"),
-        "the selected segment's border is what this test measures"
+        STYLESHEET.contains(".seg button[aria-pressed=true]{background:var(--raised);color:var(--ink);border-color:var(--primary);"),
+        "the selected preset's border is what this test measures"
     );
     for block in modes() {
         let border = token(block, "primary");

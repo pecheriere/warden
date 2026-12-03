@@ -1,55 +1,10 @@
 //! How long and how much a grant signs: its windows and the daily limit.
 
 use axum::http::StatusCode;
-use warden_broker::testkit::{FakeBackend, TestBroker};
+use warden_broker::testkit::TestBroker;
 use warden_broker_proto::Window;
 
 use super::{approve, assert_refused, entries, granted, sign};
-
-#[tokio::test]
-async fn thirty_days_is_for_signing_only() {
-    let broker = TestBroker::new().await;
-    let key = broker.add_agent("bot").await;
-    broker
-        .backend
-        .set_api_secret(FakeBackend::example_api_secret(), "not-a-real-secret");
-    // Asked for at the API, whatever the CLI would send.
-    for (request, says) in [
-        (TestBroker::pi_request("goal", Window::D30), "exceeds max"),
-        (
-            TestBroker::relay_request("goal", Window::D30),
-            "exceeds max",
-        ),
-        (
-            TestBroker::api_request("github", "goal", Window::D30),
-            "exceeds max",
-        ),
-    ] {
-        let resp = broker
-            .api_post_json(
-                &key,
-                "/v1/requests",
-                &serde_json::to_value(&request).unwrap(),
-            )
-            .await;
-        assert_ne!(resp.status, StatusCode::CREATED, "{}", resp.body);
-        assert!(
-            resp.status == StatusCode::NOT_FOUND || resp.body.contains(says),
-            "{}",
-            resp.body
-        );
-    }
-    // Chosen at approval: refused before any passkey is asked for.
-    let (_, token) = broker
-        .create_request("bot", TestBroker::pi_request("goal", Window::M15))
-        .await;
-    broker.enroll_soft_passkey().await;
-    let begin = broker.begin_approval(&token, Window::D30).await;
-    assert_eq!(begin.status, StatusCode::BAD_REQUEST, "{}", begin.body);
-    // A policy cannot say so either.
-    let err = "30d".parse::<Window>().unwrap_err();
-    assert!(err.to_string().contains("must be one of"), "{err}");
-}
 
 #[tokio::test]
 async fn a_grant_lasts_exactly_the_window_approved() {
@@ -65,55 +20,21 @@ async fn a_grant_lasts_exactly_the_window_approved() {
 }
 
 #[tokio::test]
-async fn signing_grants_only_take_their_own_windows() {
+async fn the_owner_can_shorten_a_year_of_signing_to_one_minute() {
     let broker = TestBroker::new().await;
     let key = broker.add_agent("bot").await;
-    let short = TestBroker::commit_signing_request("goal", Window::H4);
-    let resp = broker
-        .api_post_json(&key, "/v1/requests", &serde_json::to_value(&short).unwrap())
-        .await;
-    assert_eq!(resp.status, StatusCode::BAD_REQUEST, "{}", resp.body);
     let (_, token) = broker
         .create_request(
             "bot",
-            TestBroker::commit_signing_request("goal", Window::D7),
+            TestBroker::commit_signing_request("goal", Window::MAX),
         )
         .await;
     broker.enroll_soft_passkey().await;
-    let begin = broker.begin_approval(&token, Window::H1).await;
-    assert_eq!(begin.status, StatusCode::BAD_REQUEST, "{}", begin.body);
-}
-
-#[tokio::test]
-async fn the_server_setting_is_the_maximum() {
-    let body =
-        |window| serde_json::to_value(TestBroker::commit_signing_request("goal", window)).unwrap();
-    // The default: 30 days, not 90.
-    let broker = TestBroker::new().await;
-    let key = broker.add_agent("bot").await;
-    let resp = broker
-        .api_post_json(&key, "/v1/requests", &body(Window::D90))
-        .await;
-    assert_eq!(resp.status, StatusCode::BAD_REQUEST, "{}", resp.body);
-    assert!(resp.body.contains("exceeds max 30d"), "{}", resp.body);
-
-    let short = TestBroker::with_commit_signing_max(Window::D7).await;
-    let key = short.add_agent("bot").await;
-    let resp = short
-        .api_post_json(&key, "/v1/requests", &body(Window::D30))
-        .await;
-    assert_eq!(resp.status, StatusCode::BAD_REQUEST, "{}", resp.body);
-    let resp = short
-        .api_post_json(&key, "/v1/requests", &body(Window::D7))
-        .await;
-    assert_eq!(resp.status, StatusCode::CREATED, "{}", resp.body);
-
-    let long = TestBroker::with_commit_signing_max(Window::D90).await;
-    let key = long.add_agent("bot").await;
-    let resp = long
-        .api_post_json(&key, "/v1/requests", &body(Window::D90))
-        .await;
-    assert_eq!(resp.status, StatusCode::CREATED, "{}", resp.body);
+    let approved = broker.approve(&token, Window::MIN).await;
+    assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
+    assert_eq!(sign(&broker, &key).await.status, StatusCode::OK);
+    broker.clock.advance(60);
+    assert_eq!(sign(&broker, &key).await.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

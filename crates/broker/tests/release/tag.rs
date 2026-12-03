@@ -174,9 +174,11 @@ async fn tag_step_refuses_without_grant() {
 async fn tag_step_refuses_when_key_changed() {
     let h = harness(Shape::Everything).await;
     let release = approved(&h).await;
-    let other =
-        ssh_key::PrivateKey::random(&mut ssh_key::rand_core::OsRng, ssh_key::Algorithm::Ed25519)
-            .unwrap();
+    let other = ssh_key::PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        ssh_key::Algorithm::Ed25519,
+    )
+    .unwrap();
     h.broker
         .backend
         .replace_release_keys(ReleaseSigningKey::for_tests(REPO, other, None, false));

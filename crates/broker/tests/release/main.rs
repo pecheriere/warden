@@ -2,7 +2,7 @@
 //! is asked. Keys are generated for each test; time only moves through the broker's
 //! manual clock.
 
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, PrivateKey};
 use warden_broker::github_app::GithubApi;
 use warden_broker::policy::{ReleaseAppKey, ReleaseSigningKey};
@@ -68,7 +68,7 @@ async fn harness(shape: Shape) -> Harness {
     );
     let broker = TestBroker::with_github_api(api).await;
     broker.clock.set(NOW);
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let (manifest, publish) = match shape {
         Shape::Everything => (Some(MANIFEST), true),
         Shape::TagOnly => (None, false),

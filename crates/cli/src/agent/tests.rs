@@ -2,7 +2,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, PrivateKey};
 use warden_broker_proto::Id;
 
@@ -13,7 +13,7 @@ use super::{
 };
 
 fn host_key() -> String {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .unwrap()
         .public_key()
         .to_openssh()
@@ -133,7 +133,7 @@ async fn relay_key_is_added_without_certificate() {
     )
     .unwrap();
     let _stop = StopOnDrop(agent.socket.clone(), agent.pid);
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     add_key(&agent, &key, Duration::from_secs(60))
         .await
         .unwrap();
@@ -161,7 +161,7 @@ async fn add_key_refuses_ended_grant() {
     )
     .unwrap();
     let _stop = StopOnDrop(agent.socket.clone(), agent.pid);
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let err = add_key(&agent, &key, Duration::ZERO).await.unwrap_err();
     assert_eq!(err.to_string(), "grant has already ended");
 }

@@ -17,9 +17,6 @@ const NOTHING_DONE: ReleaseProgress = ReleaseProgress {
     publish: false,
 };
 
-/// What the owner is told the grant lasts, in place of a choice of windows.
-pub(super) const LIFETIME: &str = "For at most 1 day, and it ends when the last step is done.";
-
 /// `text` with every character that does not show as itself written out as
 /// `\u{..}`: control characters other than the line feed and the tab, and the
 /// characters that reorder, hide or blank out text. What is left is safe to read as it is
@@ -140,6 +137,7 @@ pub(super) fn facts(
             @if facts.tag_in_place {
                 span.detail { "The tag is already in place on this commit." }
             }
+            span.detail { "Ends early when the last release step is done." }
         }
     }
 }

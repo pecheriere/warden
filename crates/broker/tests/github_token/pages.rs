@@ -40,20 +40,20 @@ async fn approval_page_names_app_installation_and_permissions() {
     ] {
         assert!(page.body.contains(says), "{says}: {}", page.body);
     }
-    // Only the windows of this grant, none beyond the server's maximum.
-    for window in ["1d", "7d", "30d"] {
+    for preset in ["15m", "1d", "30d"] {
         assert!(
-            page.body.contains(&format!("value=\"{window}\"")),
-            "{window}"
+            page.body.contains(&format!(r#"data-window="{preset}""#)),
+            "{preset}"
         );
     }
-    for not_offered in ["90 days", "value=\"4h\"", "value=\"15m\""] {
-        assert!(
-            !page.body.contains(not_offered),
-            "{not_offered}: {}",
-            page.body
-        );
-    }
+    assert!(
+        page.body
+            .contains(r#"id="grant-window" type="text" value="30d""#)
+    );
+    assert!(
+        page.body
+            .contains(r#"data-window="30d" aria-pressed="true""#)
+    );
     let pending = broker.get("/pending").await;
     assert!(pending.body.contains("7654321"), "{}", pending.body);
     assert!(

@@ -10,7 +10,6 @@ use warden_broker::testkit::github_app::token_answer;
 use warden_broker::testkit::upstream::{Scripted, installation_json};
 use warden_broker_proto::Window;
 use warden_broker_proto::github_permissions::PermissionSet;
-use warden_broker_proto::github_token::SENSITIVE_WINDOW;
 
 use super::old_broker::OldBroker;
 use super::{
@@ -190,7 +189,7 @@ fn bad_extra_permissions_is_usage_error() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sensitive_extra_defaults_to_one_hour_and_a_long_window_is_refused_as_said() {
+async fn a_sensitive_extra_defaults_to_fifteen_minutes_and_can_be_approved_for_longer() {
     let s = setup().await;
     allow(&s, "workflows:write", &[("workflows", "write")]);
     let args = |extra: &'static [&'static str]| {
@@ -207,22 +206,15 @@ async fn a_sensitive_extra_defaults_to_one_hour_and_a_long_window_is_refused_as_
         .args(extra);
         cmd
     };
-    let refused = args(&["--for", "30d"]).output().unwrap();
-    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stderr));
-    assert!(
-        text(&refused.stderr).contains(SENSITIVE_WINDOW),
-        "{}",
-        text(&refused.stderr)
-    );
-
-    // No `--for`: the request is for an hour, which the broker takes.
     let child = args(&[])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let request = CapturingNotifier::token(&s.broker.capture.next().await);
-    approve_for(&s, &request, Window::H1, &[(REPO_ID, REPO)], &[]).await;
+    let status = s.machine.warden().arg("status").output().unwrap();
+    assert!(text(&status.stdout).contains("for 15m"));
+    approve_for(&s, &request, Window::MAX, &[(REPO_ID, REPO)], &[]).await;
     let out = wait(child).await;
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }

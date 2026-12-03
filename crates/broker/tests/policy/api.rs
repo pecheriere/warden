@@ -285,15 +285,11 @@ async fn path_prefix_must_start_with_slash() {
 }
 
 #[tokio::test]
-async fn missing_credential_or_max_window_is_invalid() {
-    for label in ["credential", "max_window"] {
+async fn credential_is_required_and_a_legacy_max_window_is_optional() {
+    for missing in [None, Some("   ")] {
         let mut item = api_item();
-        set_field(&mut item, label, None);
-        assert_invalid(api_with(&item).await, label);
-
-        let mut item = api_item();
-        set_field(&mut item, label, Some("   "));
-        assert_invalid(api_with(&item).await, label);
+        set_field(&mut item, "credential", missing);
+        assert_invalid(api_with(&item).await, "credential");
     }
     let mut item = api_item();
     set_field(&mut item, "max_window", Some("2h"));
@@ -310,14 +306,11 @@ async fn missing_credential_or_max_window_is_invalid() {
     let mut item = api_item();
     set_field(&mut item, "max_window", None);
     let server = api_server(&item).await;
-    let err = backend(&server)
+    let (policy, _) = backend(&server)
         .api_secret_with_value(&secret("github"))
         .await
-        .unwrap_err();
-    assert!(
-        matches!(&err, PolicyError::Invalid { field, .. } if field == "max_window"),
-        "{err:?}"
-    );
+        .unwrap();
+    assert_eq!(policy.max_window, Window::H4);
 }
 
 #[tokio::test]

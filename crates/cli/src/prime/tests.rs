@@ -30,6 +30,7 @@ const REUSE: &str = "Run `warden status` before each request";
 
 fn empty() -> Offers {
     Offers {
+        grant_window_max: None,
         ssh_targets: Vec::new(),
         api_secrets: Vec::new(),
         github: GithubOffer {

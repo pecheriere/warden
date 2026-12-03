@@ -1,5 +1,5 @@
 use axum::http::StatusCode;
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, PrivateKey};
 use warden_broker_proto::offers::{GithubTokenStatus, ReleaseStatus, RepositoryOffer};
 use warden_broker_proto::release::RepoName;
@@ -62,7 +62,7 @@ async fn ask(broker: &TestBroker, key: &str) -> RepositoryOffer {
 fn signing(repository: &str) -> ReleaseSigningKey {
     ReleaseSigningKey::for_tests(
         repository,
-        PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap(),
+        PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap(),
         None,
         false,
     )

@@ -3,25 +3,17 @@
 use maud::{Markup, html};
 
 use super::{
-    default_window, destination_access, github_token, icon, key_icon, layout, release,
-    stated_fields, window_words, windows_for,
+    destination_access, github_token, icon, key_icon, layout, release, stated_fields, window_words,
 };
 use warden_broker_proto::Window;
 
-use crate::requests::{Destination, LinkHosts, PendingView, window_label};
+use crate::requests::{Destination, LinkHosts, PendingView};
 
 /// The approval page for a pending request: the details on one side, the
 /// fingerprint and the decision (grant window, Approve, Deny) on the other.
 #[must_use]
 pub fn approve(view: &PendingView, hosts: &LinkHosts, now: i64) -> Markup {
-    let max = view.destination.max_window();
     let remaining = (view.expires_at - now).max(0);
-    let choices: Vec<Window> = windows_for(&view.destination, &view.request)
-        .iter()
-        .copied()
-        .filter(|w| *w <= max)
-        .collect();
-    let default = default_window(&choices, view.request.window, max);
     let clock = html! {
         circle cx="12" cy="12" r="9" {}
         path d="M12 7v5l3 2" {}
@@ -53,6 +45,7 @@ pub fn approve(view: &PendingView, hosts: &LinkHosts, now: i64) -> Markup {
                     div.field.tight {
                         span.label { "Access" }
                         (destination_access(&view.agent, &view.request, &view.destination, view.github.as_ref()))
+                        span.detail { "Asked for " (window_words(view.request.window)) "." }
                     }
                     div.field {
                         span.label { "Goal" }
@@ -75,12 +68,12 @@ pub fn approve(view: &PendingView, hosts: &LinkHosts, now: i64) -> Markup {
                     @if let Some(message) = &not_approvable {
                         (message)
                     } @else {
-                        (window_picker(view, &choices, default))
+                        (window_picker(view))
                     }
                     div.btns {
                         @if not_approvable.is_none() {
-                            button.btn.approve #approve type="button" {
-                                (icon(20, "2.2", &key_icon())) " Approve with passkey"
+                            button.btn.approve #approve type="button" aria-label="Approve with passkey" {
+                                (icon(20, "2.2", &key_icon())) span { "Approve" span.passkey-caption { " with passkey" } }
                             }
                         }
                         button.btn.deny #deny type="button" { "Deny" }
@@ -93,37 +86,27 @@ pub fn approve(view: &PendingView, hosts: &LinkHosts, now: i64) -> Markup {
     layout("Approve access", None, true, &content)
 }
 
-/// The grant window picker: the `choices`, `default` selected, and what caps them.
-fn window_picker(view: &PendingView, choices: &[Window], default: Window) -> Markup {
-    let max = view.destination.max_window();
+/// The editable window starts at what the agent asked for.
+fn window_picker(view: &PendingView) -> Markup {
+    let requested = view.request.window;
     html! {
         fieldset {
             legend.label { "Grant for" }
-            // A release has one lifetime, said once below, so no cap to explain.
-            @let capped_by = match view.destination {
-                Destination::Ssh(_) => Some("target"),
-                Destination::Api(_) => Some("secret"),
-                Destination::CommitSigning(_) => Some("signing key"),
-                Destination::GithubToken(_) => Some("GitHub App"),
-                Destination::Release(_) => None,
-            };
-            @if let (true, Some(noun)) = (view.request.window > max, capped_by) {
-                p.detail.capped {
-                    "Asked for " (window_words(view.request.window)) "; at most "
-                    (window_words(max)) " for this " (noun) "."
-                }
-            }
-            @if matches!(view.destination, Destination::Release(_)) {
-                p.detail { (release::LIFETIME) }
-            }
             div.seg {
-                @for window in choices.iter().copied() {
-                    @let id = format!("window-{}", window_label(window));
-                    input #(id) type="radio" name="window"
-                        value=(window_label(window)) checked[window == default];
-                    label for=(id) { (window_words(window)) }
+                @for preset in [Window::M15, Window::D1, Window::D30] {
+                    button type="button" data-window=(preset.to_string())
+                        aria-pressed=(if preset == requested { "true" } else { "false" }) {
+                        (window_words(preset))
+                    }
                 }
             }
+            div.window-field {
+                label.label for="grant-window" { "Duration" }
+                input #grant-window type="text" value=(requested.to_string())
+                    spellcheck="false" autocapitalize="off" autocomplete="off"
+                    aria-describedby="window-range";
+            }
+            p.detail #window-range { "Use 1m to 365d, e.g. 2h30m." }
         }
     }
 }

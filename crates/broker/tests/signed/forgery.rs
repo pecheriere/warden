@@ -169,7 +169,11 @@ async fn wrong_agent_or_key_refused() {
     let bot = broker.add_signing_agent("bot", Algorithm::Ed25519).await;
     let other = broker.add_signing_agent("other", P256).await;
     let _legacy = broker.add_agent("legacy").await;
-    let stranger = PrivateKey::random(&mut ssh_key::rand_core::OsRng, Algorithm::Ed25519).unwrap();
+    let stranger = PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        Algorithm::Ed25519,
+    )
+    .unwrap();
 
     let refused = [
         (

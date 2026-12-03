@@ -438,7 +438,7 @@ mod tests {
             super::no_covering_message(&name, "POST", "/x"),
             "no active grant for svc allows POST /x. If the task needs it, ask the owner with: \
              warden request api svc --methods POST --for <window> --goal <goal> (window: the \
-             shortest of 15m, 30m, 1h or 4h that covers the work; goal: what you will do and why)"
+             shortest duration that covers the work, from 1m to 365d; goal: what you will do and why)"
         );
     }
 

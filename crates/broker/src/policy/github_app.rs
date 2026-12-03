@@ -12,9 +12,9 @@ use aws_lc_rs::signature::RSA_PKCS1_SHA256;
 use rustls_pki_types::PrivateKeyDer;
 use rustls_pki_types::pem::PemObject as _;
 use sha2::{Digest as _, Sha256};
+use warden_broker_proto::GithubTokenGrant;
 use warden_broker_proto::github_permissions::{PermissionError, PermissionSet};
 use warden_broker_proto::github_token::GrantScope;
-use warden_broker_proto::{GithubTokenGrant, Window};
 use zeroize::Zeroizing;
 
 use super::PolicyError;
@@ -200,13 +200,12 @@ impl GithubAppKey {
         Ok(signature)
     }
 
-    /// The policy this App makes, with grants of at most `max_window`.
+    /// The policy this App makes.
     #[must_use]
-    pub fn policy(&self, max_window: Window) -> GithubTokenPolicy {
+    pub fn policy(&self) -> GithubTokenPolicy {
         GithubTokenPolicy {
             app_id: self.app_id.clone(),
             installation_id: self.installation_id,
-            max_window,
         }
     }
 }
@@ -294,16 +293,13 @@ pub(super) fn parse_item(title: &str, fields: &[SecretField]) -> Result<GithubAp
     Ok(key.with_permissions(parse_permission_fields(title, fields)?))
 }
 
-/// What a GitHub token grant is for: the App and installation tokens are minted
-/// for, and the longest window the server allows.
+/// The App and installation the broker mints tokens for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubTokenPolicy {
     /// The App's id.
     pub app_id: String,
     /// The installation tokens are minted for.
     pub installation_id: u64,
-    /// Longest window that may be granted.
-    pub max_window: Window,
 }
 
 impl GithubTokenPolicy {
@@ -377,7 +373,6 @@ impl GithubAppProbe {
 #[cfg(test)]
 mod tests {
     use aws_lc_rs::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
-    use warden_broker_proto::Window;
     use warden_broker_proto::github_token::GrantScope;
 
     use super::{GithubAppKey, GithubAppProbe};
@@ -450,15 +445,13 @@ mod tests {
 
     #[test]
     fn digest_changes_with_app_or_installation() {
-        let base = load(RSA2048_PKCS8).unwrap().policy(Window::D30);
-        let longer = load(RSA2048_PKCS8).unwrap().policy(Window::D7);
-        assert_eq!(base.destination_digest(), longer.destination_digest());
+        let base = load(RSA2048_PKCS8).unwrap().policy();
         let other_app = GithubAppKey::new("654321".to_owned(), INSTALLATION_ID, RSA2048_PKCS8)
             .unwrap()
-            .policy(Window::D30);
+            .policy();
         let other_installation = GithubAppKey::new(APP_ID.to_owned(), 1, RSA2048_PKCS8)
             .unwrap()
-            .policy(Window::D30);
+            .policy();
         assert_ne!(base.destination_digest(), other_app.destination_digest());
         assert_ne!(
             base.destination_digest(),
@@ -468,8 +461,8 @@ mod tests {
         let a = GithubAppKey::new("1".to_owned(), 23, RSA2048_PKCS8).unwrap();
         let b = GithubAppKey::new("12".to_owned(), 3, RSA2048_PKCS8).unwrap();
         assert_ne!(
-            a.policy(Window::D30).destination_digest(),
-            b.policy(Window::D30).destination_digest()
+            a.policy().destination_digest(),
+            b.policy().destination_digest()
         );
         let wider = super::PermissionSet::parse("checks:read,contents:write").unwrap();
         let grant = base.grant(GrantScope::Legacy, wider.clone(), None);

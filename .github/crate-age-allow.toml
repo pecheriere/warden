@@ -1,5 +1,16 @@
 # Crate versions allowed into Cargo.lock although they were published less than
 # 7 days before the PR that adds them (see "Dependency age" in the README).
 # One entry per crate version, each with a reason naming the advisory the release
-# fixes (RUSTSEC-... or GHSA-...). An entry whose version is no longer in Cargo.lock fails the
-# check: remove it when the crate is updated.
+# fixes (RUSTSEC-... or GHSA-...). The checker also recognises the approved
+# upstream soundness report for pin-project-lite 0.2.19. Remove an entry when
+# its version is in neither lockfile.
+
+[[allow]]
+name = "curve25519-dalek"
+version = "5.1.0"
+reason = "First release fixing RUSTSEC-2026-0620."
+
+[[allow]]
+name = "pin-project-lite"
+version = "0.2.19"
+reason = "Only non-yanked compatible release. Approved for the upstream soundness fix in https://github.com/taiki-e/pin-project-lite/issues/100"

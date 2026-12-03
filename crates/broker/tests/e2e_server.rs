@@ -313,15 +313,17 @@ async fn errors_map_to_statuses_without_leaking_internals() {
     assert_eq!(resp.status, StatusCode::NOT_FOUND, "{}", resp.body);
     assert!(resp.json()["error"].as_str().unwrap().contains("nope"));
 
-    let too_long = broker
-        .api_post_json(&key, "/v1/requests", &body("job", Window::H4))
-        .await;
-    assert_eq!(
-        too_long.status,
-        StatusCode::BAD_REQUEST,
-        "{}",
-        too_long.body
-    );
+    for duration in ["0m", "366d", "30s"] {
+        let mut invalid = body("job", Window::M30);
+        invalid["window"] = json!(duration);
+        let resp = broker.api_post_json(&key, "/v1/requests", &invalid).await;
+        assert_eq!(
+            resp.status,
+            StatusCode::BAD_REQUEST,
+            "{duration}: {}",
+            resp.body
+        );
+    }
 
     let mut bad_goal = body("job", Window::M30);
     bad_goal["goal"] = json!("");

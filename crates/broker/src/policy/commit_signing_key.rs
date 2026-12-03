@@ -4,7 +4,7 @@ use std::fmt;
 
 use sha2::{Digest as _, Sha256};
 use ssh_key::{Algorithm, HashAlg, PrivateKey, PublicKey};
-use warden_broker_proto::{CommitSigningGrant, Window};
+use warden_broker_proto::CommitSigningGrant;
 
 use super::{CaKey, PolicyError, SecretBackend};
 
@@ -58,11 +58,11 @@ impl CommitSigningKey {
         &self.0
     }
 
-    /// The policy this key makes, with grants of at most `max_window`.
+    /// The policy this key makes.
     ///
     /// # Errors
     /// [`PolicyError::CommitSigningKey`] if the public key cannot be encoded.
-    pub fn policy(&self, max_window: Window) -> Result<CommitSigningPolicy, PolicyError> {
+    pub fn policy(&self) -> Result<CommitSigningPolicy, PolicyError> {
         let mut public = self.0.public_key().clone();
         // The comment is whatever the key file had, which may name a machine.
         public.set_comment("");
@@ -72,7 +72,6 @@ impl CommitSigningKey {
         Ok(CommitSigningPolicy {
             public_key,
             key_fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
-            max_window,
         })
     }
 }
@@ -118,16 +117,13 @@ pub(super) fn compare_with_ca(
     }
 }
 
-/// What a commit signing grant is for: the public half of the broker's key, and
-/// the longest window the server allows.
+/// The public half of the broker's commit signing key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitSigningPolicy {
     /// OpenSSH public key, without a comment.
     pub public_key: String,
     /// `SHA256:…` fingerprint.
     pub key_fingerprint: String,
-    /// Longest window that may be granted.
-    pub max_window: Window,
 }
 
 impl CommitSigningPolicy {
@@ -184,15 +180,14 @@ impl CommitSigningProbe {
 
 #[cfg(test)]
 mod tests {
-    use ssh_key::rand_core::OsRng;
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use ssh_key::{Algorithm, PrivateKey};
-    use warden_broker_proto::Window;
 
     use super::{CommitSigningKey, CommitSigningProbe};
     use crate::policy::PolicyError;
 
     fn ed25519() -> PrivateKey {
-        PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap()
+        PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap()
     }
 
     #[test]
@@ -202,17 +197,13 @@ mod tests {
     }
 
     #[test]
-    fn the_digest_changes_with_the_key_and_not_the_limit() {
+    fn the_digest_changes_with_the_key() {
         let key = CommitSigningKey::new(ed25519()).unwrap();
-        let (short, long) = (
-            key.policy(Window::D7).unwrap(),
-            key.policy(Window::D90).unwrap(),
-        );
-        assert_eq!(short.destination_digest(), long.destination_digest());
+        let policy = key.policy().unwrap();
         let other = CommitSigningKey::new(ed25519()).unwrap();
         assert_ne!(
-            short.destination_digest(),
-            other.policy(Window::D7).unwrap().destination_digest()
+            policy.destination_digest(),
+            other.policy().unwrap().destination_digest()
         );
     }
 
@@ -220,10 +211,7 @@ mod tests {
     fn the_policy_drops_the_key_files_comment() {
         let mut key = ed25519();
         key.set_comment("root@a-private-machine");
-        let policy = CommitSigningKey::new(key)
-            .unwrap()
-            .policy(Window::D30)
-            .unwrap();
+        let policy = CommitSigningKey::new(key).unwrap().policy().unwrap();
         assert!(!policy.public_key.contains("private-machine"));
     }
 

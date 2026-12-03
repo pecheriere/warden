@@ -148,7 +148,6 @@ fn signing_destination() -> Destination {
     Destination::CommitSigning(CommitSigningPolicy {
         public_key: "ssh-ed25519 AAAA".to_owned(),
         key_fingerprint: "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8".to_owned(),
-        max_window: Window::D30,
     })
 }
 
@@ -524,7 +523,7 @@ fn kind_pages() -> impl Iterator<Item = (&'static str, Markup)> {
 /// Every page with fixture data, named for the screenshot script.
 fn pages() -> Vec<(&'static str, Markup)> {
     let long = long_goal();
-    // Asks for 4 h of a secret allowed at most 1 h: the capped note shows.
+    // The editable field preserves a request outside the presets.
     let mut modify = api_request(long.clone(), &["GET", "POST", "DELETE"]);
     modify.window = Window::H4;
     let active = active_grants();
