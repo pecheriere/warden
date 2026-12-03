@@ -474,7 +474,7 @@ version younger than 7 days; a lookup that fails fails the check. The release
 workflow runs the same check against the previous release tag, so a tag never
 ships a version that skipped it. Dependabot waits out the same 7 days.
 
-The one exception is the oldest release that fixes a security advisory. List
+The standard exception is the oldest release that fixes a security advisory. List
 it in [`.github/crate-age-allow.toml`](.github/crate-age-allow.toml), one entry
 per crate version, with a reason that names the advisory (RUSTSEC or GHSA):
 
@@ -484,6 +484,10 @@ name = "some-crate"
 version = "1.2.3"
 reason = "Oldest release without RUSTSEC-2026-0001"
 ```
+
+The maintainer also approved `pin-project-lite` 0.2.19 for its upstream
+soundness fix after all older compatible releases were yanked. The checker
+accepts that report for this version only.
 
 An entry whose version leaves `Cargo.lock` is stale and fails the check, so it
 is removed with the update that replaces the crate. To run the check locally:
