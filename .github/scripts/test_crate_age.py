@@ -125,6 +125,7 @@ class AllowListTest(unittest.TestCase):
         self.assertEqual(crate_age.load_allow_list(""), {})
 
     def test_upstream_report_exception_is_limited_to_the_approved_version(self) -> None:
+        """An upstream report applies only to the approved crate and version."""
         reason = "Soundness fix in https://github.com/taiki-e/pin-project-lite/issues/100"
         approved = Crate("pin-project-lite", "0.2.19")
         self.assertEqual(

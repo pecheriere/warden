@@ -154,9 +154,41 @@ fn check_goal(text: &str) {
     }
 }
 
+/// Whole minutes from one minute to 365 days, with each optional unit in
+/// descending order. Split by the unit delimiters to check the wire grammar.
+fn window_minutes(text: &str) -> Option<u64> {
+    let mut total = 0_u64;
+    let mut units = "dhm";
+    for part in text.split_inclusive(['d', 'h', 'm']) {
+        let unit = part.chars().last()?;
+        let (_, remaining) = units.split_once(unit)?;
+        units = remaining;
+        let digits = part.strip_suffix(unit)?;
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let scale = match unit {
+            'd' => 1440,
+            'h' => 60,
+            'm' => 1,
+            _ => return None,
+        };
+        total = total.checked_add(digits.parse::<u64>().ok()?.checked_mul(scale)?)?;
+    }
+    (1..=365 * 1440).contains(&total).then_some(total)
+}
+
 fn check_window(text: &str) {
-    let listed = matches!(text, "15m" | "30m" | "1h" | "4h");
-    assert_eq!(text.parse::<Window>().is_ok(), listed, "{text:?}");
+    let parsed = text.parse::<Window>();
+    assert_eq!(
+        parsed.as_ref().ok().map(|window| window.secs() / 60),
+        window_minutes(text),
+        "duration differs from the window grammar"
+    );
+    if let Ok(window) = &parsed {
+        assert_eq!(window.to_string().parse::<Window>().ok(), Some(*window));
+    }
+    check_json!(Window, text, parsed);
 }
 
 /// A body that parses survives a round trip, can be fingerprinted and has

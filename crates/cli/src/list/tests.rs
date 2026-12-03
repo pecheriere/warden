@@ -105,8 +105,8 @@ fn render_full_and_name_items() {
     );
     offers.grant_window_max = Some(Window::MAX);
     let shared = render(&offers, None);
-    assert!(shared.contains("Grant duration: 1m to 365d"), "{shared}");
-    assert!(!shared.contains("up to"), "{shared}");
+    assert!(shared.contains("Grant duration: 1m to 365d"));
+    assert!(!shared.contains("up to"));
 }
 
 #[test]
