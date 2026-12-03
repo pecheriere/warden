@@ -181,7 +181,7 @@ async fn invalid_fields_are_refused_by_the_shared_validators() {
 
 #[tokio::test]
 async fn missing_required_fields_never_take_a_default() {
-    for field in ["address", "mode", "users", "max_window", "host_keys"] {
+    for field in ["address", "mode", "users", "host_keys"] {
         let full = cert_entry();
         let without: Vec<&str> = full.lines().filter(|l| !l.starts_with(field)).collect();
         let setup = Setup::new(&without.join("\n"));
@@ -195,7 +195,6 @@ async fn missing_required_fields_never_take_a_default() {
     for (field, reported) in [
         ("website", "website"),
         ("credential_file", "credential_file"),
-        ("max_window", "max_window"),
     ] {
         let without: Vec<&str> = API_ENTRY
             .lines()

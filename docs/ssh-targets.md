@@ -126,7 +126,7 @@ On `web-01`, for the agent `build-agent`:
 
 6. **Create the target item** in the `Warden` vault: title `web-01`, tag
    `warden:ssh-target`, `mode` `cert`, `users` `build-agent`, the host's
-   `address` and pinned `host_keys`, and a `max_window`. The host keys are
+   `address` and pinned `host_keys`. The host keys are
    in `/etc/ssh/ssh_host_*_key.pub` on the target; copy them over a channel
    you trust, not from `ssh-keyscan` on an untrusted network.
 
@@ -191,8 +191,7 @@ appliances. Try it on yours.
 
 A relay target needs nothing from warden installed on it: only an ordinary
 login for the account, with an Ed25519 key or a password. Set up the item
-(title, tag `warden:ssh-target`, `mode` `relay`, `users`, `address`,
-`max_window`) with:
+(title, tag `warden:ssh-target`, `mode` `relay`, `users`, `address`) with:
 
 - **`host_keys`**: required. There is no trust on first use, and key
   exchange negotiates only the algorithms of the pinned keys.

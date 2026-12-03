@@ -463,19 +463,3 @@ async fn agent_over_its_limit_makes_no_github_call() {
     );
     assert_eq!(github.record().len(), asked);
 }
-
-#[tokio::test]
-async fn refuses_window_other_than_one_day() {
-    let h = harness(Shape::Everything).await;
-    for window in [Window::H4, Window::D7, Window::D30] {
-        let message = rejected(
-            h.broker
-                .state()
-                .requests
-                .create(&agent(), request(REPO, TAG, HEAD, window))
-                .await,
-        );
-        assert_eq!(message, "a release grant lasts 1d");
-    }
-    assert_eq!(count(&h, "requests").await, 0);
-}

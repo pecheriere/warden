@@ -27,11 +27,9 @@ set it up.
   limited to the grant. Keep `workflows` and `administration` out of it: see [Sensitive permissions](#sensitive-permissions).
 - **One hour.** The token lasts as long as GitHub lets it, and the CLI gets a new one when
   less than 5 minutes of the old one remain.
-- **A grant of `1d`, `7d` or `30d`**, 30 days by default, up to
-  [`WARDEN_GITHUB_TOKEN_MAX_WINDOW`](configuration.md#server-environment-variables). The grant
-  decides whether warden mints more tokens, not how long a token lasts. Like commit signing,
-  it is long because the agent is expected to use it on its own: a prompt for every hour would
-  be a reflex tap.
+- **A grant from 1 minute to 365 days.** The CLI asks for 30 days by default,
+  or 15 minutes with a sensitive extra. You can edit the duration before approving.
+  The grant determines when warden can mint more tokens.
 - **Several grants at a time per agent**, one for each set of repositories and extra permissions.
   Approving a grant ends the agent's other grants that share a repository with it, by
   GitHub's id or by name (ignoring case), and were approved with exactly the same extra permissions (the owner's default is not compared); the approval
@@ -111,13 +109,11 @@ warden does not refuse them by itself: you decide. They are allowed in `extra_pe
 so a sensitive permission reaches a grant only when an agent names it and you approve it. In
 `default_permissions` one makes GitHub tokens unusable, because every grant, including the
 30-day automatic ones of the git helper and `gh` wrapper, would hold it. Agents can ask for
-extras. A grant that holds a sensitive permission lasts 15 minutes, 30 minutes or 1 hour at
-most: the approval page offers only those windows, marks the permission with what it lets
-the holder do at the level asked, and a longer window is refused. A token minted at the end
-of such a grant lives up to an hour more, so the access can last about 2 hours. The request
-defaults to `1h` when it names one, and its goal should say exactly why the agent needs it. A name that GitHub does not
-document, such as an `organization_*` one missing from its page, stays unknown and is refused,
-and so is a level GitHub does not document for a name: `workflows` has only `write`, and
+extras. The approval page marks sensitive permissions and shows what they let the
+holder do. The CLI asks for 15 minutes by default. A token minted near the end of
+the grant can last up to an hour past expiry. A name that GitHub does not document,
+such as an `organization_*` one missing from its page, stays unknown and is refused, as is
+a level GitHub does not document for a name: `workflows` has only `write`, and
 `organization_copilot_requests`, `organization_events` and `organization_plan` have only
 `read`. Such an entry in `extra_permissions` makes GitHub tokens unusable, and
 `warden-server doctor` names the field.

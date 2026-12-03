@@ -314,9 +314,10 @@ async fn run_request(kind: RequestKind) -> Result<()> {
             repository,
             tag,
             commit,
+            window,
             goal,
             context,
-        } => request_release(repository, tag, commit, goal, context).await,
+        } => request_release(repository, tag, commit, window, goal, context).await,
         RequestKind::Cancel { id } => cancel(&id).await,
         RequestKind::Collect { grant } => recover::collect(&grant).await,
     }

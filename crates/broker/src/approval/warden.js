@@ -104,18 +104,35 @@
     const approve = document.getElementById('approve');
     const deny = document.getElementById('deny');
     const approval = document.getElementById('approval');
-    if (!approve || !deny || !approval) return;
+    if (!deny || !approval) return;
     const base = window.location.pathname.replace(/\/+$/, '');
 
-    approve.addEventListener('click', async () => {
-      busy([approve, deny], true);
+    const duration = document.getElementById('grant-window');
+    const presets = approval.querySelectorAll('button[data-window]');
+    const controls = [approve, deny, duration, ...presets];
+    const updatePresets = () => {
+      for (const preset of presets) {
+        preset.setAttribute('aria-pressed', String(preset.dataset.window === duration.value.trim()));
+      }
+    };
+    for (const preset of presets) {
+      preset.addEventListener('click', () => {
+        duration.value = preset.dataset.window;
+        updatePresets();
+      });
+    }
+    duration?.addEventListener('input', updatePresets);
+    let expired = false;
+
+    approve?.addEventListener('click', async () => {
+      busy(controls, true);
       try {
-        const picked = document.querySelector('input[name="window"]:checked');
-        if (!picked) throw new Error('Choose how long to grant access for.');
+        const chosen = duration.value.trim();
+        if (!chosen) throw new Error('Enter how long to grant access for.');
         // The digest of the destination shown on this page: the server refuses
         // to approve if the policy of the target or secret changed since.
         const begun = await post(`${base}/begin`, {
-          window: picked.value,
+          window: chosen,
           target: approval.dataset.target,
         });
         show('Confirm with your passkey…', true);
@@ -124,18 +141,18 @@
         show(done.message, true);
       } catch (error) {
         show(error.message, false);
-        busy([approve, deny], false);
+        busy(controls, expired);
       }
     });
 
     deny.addEventListener('click', async () => {
-      busy([approve, deny], true);
+      busy(controls, true);
       try {
         const done = await post(`${base}/deny`, {});
         show(done.message, true);
       } catch (error) {
         show(error.message, false);
-        busy([approve, deny], false);
+        busy(controls, expired);
       }
     });
 
@@ -147,7 +164,8 @@
         const mins = Math.floor(left / 60);
         const secs = String(left % 60).padStart(2, '0');
         countdown.textContent = left > 0 ? `expires in ${mins}:${secs}` : 'expired';
-        if (left === 0) busy([approve, deny], true);
+        expired = left === 0;
+        if (expired) busy(controls, true);
         else window.setTimeout(tick, 1000);
       };
       tick();

@@ -140,7 +140,7 @@ fn pending_line(request: &PendingRequest) -> String {
     sanitize(&format!(
         "  {} for {}  request {}  fingerprint {} ({})  made {}  expires {}{session}{link}  goal: {}",
         access_summary(&request.access),
-        request.window.label(),
+        request.window,
         request.id,
         request.fingerprint.words(),
         request.fingerprint,

@@ -3,9 +3,6 @@
 use maud::{Markup, html};
 use warden_broker_proto::Window;
 
-use super::WINDOWS;
-use crate::requests::window_label;
-
 /// A time of day for Unix seconds `ts`: `HH:MM UTC`, which `warden.js`
 /// replaces with the viewer's local time from `datetime`.
 pub(super) fn clock(ts: i64) -> Markup {
@@ -46,16 +43,26 @@ pub(super) fn idle_label(secs: u64) -> String {
     }
 }
 
-/// A granted window length in words (`15m`, …), or seconds if unusual.
-pub(super) fn secs_label(secs: i64) -> String {
-    WINDOWS
+/// A window in words (`1 day 2 h 30 min`).
+pub(super) fn window_words(window: Window) -> String {
+    let minutes = window.secs() / 60;
+    let days = minutes / (24 * 60);
+    let hours = minutes / 60 % 24;
+    let day_unit = if days == 1 { "day" } else { "days" };
+    [(days, day_unit), (hours, "h"), (minutes % 60, "min")]
         .into_iter()
-        .chain(Window::COMMIT_SIGNING)
-        .find(|w| u64::try_from(secs).is_ok_and(|s| s == w.secs()))
-        .map_or_else(|| format!("{secs}s"), |w| window_label(w).to_owned())
+        .filter(|(amount, _)| *amount != 0)
+        .map(|(amount, unit)| format!("{amount} {unit}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-/// When a grant ends, for one that can last months: the date, and how far off it is.
+/// A granted window on the wire, or seconds for older or unusual records.
+pub(super) fn secs_label(secs: i64) -> String {
+    Window::from_secs(secs).map_or_else(|_| format!("{secs}s"), |window| window.to_string())
+}
+
+/// When a grant ends, the date, and how far off it is.
 pub(super) fn ends(not_after: i64, now: i64) -> Markup {
     let (date, time) = utc_parts(not_after);
     let left = (not_after - now).max(0);

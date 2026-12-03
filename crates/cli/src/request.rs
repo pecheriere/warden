@@ -207,12 +207,13 @@ pub(crate) async fn request_release(
     repository: RepoName,
     tag: ReleaseTag,
     commit: CommitId,
+    window: Window,
     goal: Goal,
     context: RequestContext,
 ) -> Result<()> {
     let (session, link) = resolve_context(context)?;
     let (config, client) = client()?;
-    let req = release::release_request(repository, tag, commit, goal, session, link);
+    let req = release::release_request(repository, tag, commit, window, goal, session, link);
     let grant = request_grant(&config, &client, &req, release::SUBJECT, Pending::Same).await?;
     release::check_release_grant(&grant)?;
     announce(&grant);

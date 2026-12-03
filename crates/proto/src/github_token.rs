@@ -81,11 +81,6 @@ pub const EXTRAS_NOT_ALLOWED: &str = "this broker does not allow these extra Git
 /// hold. The first such known permission name follows, as `name:level`.
 pub const PERMISSIONS_NOT_IN_GRANT: &str = "the grant does not hold this GitHub permission: ";
 
-/// Why a GitHub token request whose extra permissions include a sensitive one is
-/// refused for any other window.
-pub const SENSITIVE_WINDOW: &str =
-    "a GitHub token grant with a sensitive permission lasts 15m, 30m or 1h";
-
 /// What asked for the token without the agent typing a command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -247,8 +242,7 @@ impl GithubTokenAccess {
         self.repositories.is_empty()
     }
 
-    /// Whether the extra permissions include a sensitive one, which limits the grant
-    /// to [`crate::Window::GITHUB_TOKEN_SENSITIVE`].
+    /// Whether the extra permissions include a sensitive one.
     #[must_use]
     pub fn has_sensitive_extra(&self) -> bool {
         self.extra_permissions
