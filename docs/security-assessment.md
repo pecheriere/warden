@@ -1,10 +1,11 @@
 # Security assessment
 
-**Date: 2026-12-02.** Reviewed the dependency upgrades for RUSTSEC-2026-0592 and
-RUSTSEC-2026-0620. The workspace and fuzz builds use the patched URL parser
+**Date: 2026-12-03.** Reviewed for release 0.19.0. This release changes
+owner-approved grant durations and updates passkey verification and dependencies.
+The workspace and fuzz builds use the patched URL parser for RUSTSEC-2026-0592
 and the same patched Curve25519 series across SSH certificate issuance, agent
-keys, signing and the relay. They also use the upstream `pin-project-lite`
-soundness fix. These changes address dependency risk 6.
+keys, signing and the relay for RUSTSEC-2026-0620. They also use the upstream
+`pin-project-lite` soundness fix. These changes address dependency risk 6.
 
 Reviewed the WebAuthn 0.6.2 upgrade. The verifier replaces OpenSSL with
 RustCrypto through `crypto-glue`, changing the dependencies covered by risk 6.
