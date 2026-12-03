@@ -444,7 +444,7 @@ impl Passkeys {
                     .stored()
                     .await?
                     .into_iter()
-                    .find(|(_, passkey)| passkey.cred_id().as_ref() == cred.raw_id.as_ref())
+                    .find(|(_, passkey)| passkey.cred_id() == &cred.raw_id)
                     .map(|(id, _)| id)
                     .ok_or(PasskeyError::UnknownCredential)?;
                 return Err(self.counter_regressed(&passkey_id).await);

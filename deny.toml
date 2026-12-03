@@ -52,7 +52,6 @@ allow = [
     "ISC",
     "Unicode-3.0",
     "Zlib",
-    "OpenSSL", # webauthn-rs links openssl
     "MPL-2.0",
     "CDLA-Permissive-2.0", # webpki-root-certs trust-anchor data (reqwest rustls verifier)
 ]

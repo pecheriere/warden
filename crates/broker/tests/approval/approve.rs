@@ -3,11 +3,13 @@
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
 use sqlx::Row as _;
 use ssh_key::Certificate;
 use warden_broker::requests::Clock as _;
-use warden_broker::testkit::{PI_HOST, SoftAuthenticator, TEST_ORIGIN, TEST_START, TestBroker};
+use warden_broker::testkit::{PI_HOST, TEST_ORIGIN, TEST_START, TestBroker};
 use warden_broker_proto::{AgentName, GrantAccess, RequestStatus, Window};
 use webauthn_authenticator_rs::WebauthnAuthenticator;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
@@ -377,7 +379,7 @@ async fn assertion_from_unenrolled_key_rejected() {
     let mut options = body["options"].clone();
     options["publicKey"]["allowCredentials"] = json!([{
         "type": "public-key",
-        "id": serde_json::to_value(stranger_cred.cred_id()).unwrap(),
+        "id": URL_SAFE_NO_PAD.encode(stranger_cred.cred_id()),
     }]);
     let options: RequestChallengeResponse = serde_json::from_value(options).unwrap();
     let credential = stranger
@@ -394,7 +396,7 @@ async fn assertion_from_unenrolled_key_rejected() {
     // a soft passkey that cannot verify the user declines to register. This
     // is the client honouring the request; the server's own enforcement is
     // tested in `server_rejects_assertion_without_user_verification`.
-    let mut no_uv: SoftAuthenticator = WebauthnAuthenticator::new(SoftPasskey::new(false));
+    let mut no_uv = SoftPasskey::new(false);
     let code = broker.enrollment_code().await;
     let begin = broker
         .post_json("/enroll/begin", &json!({"code": code, "label": "no-uv"}))
@@ -432,7 +434,7 @@ async fn server_rejects_assertion_without_user_verification() {
     let credential = auth
         .do_authentication(url::Url::parse(TEST_ORIGIN).unwrap(), options)
         .unwrap();
-    let flags = credential.response.authenticator_data.as_ref()[32];
+    let flags = credential.response.authenticator_data[32];
     assert_eq!(
         flags & 0b101,
         0b001,

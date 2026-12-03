@@ -48,7 +48,7 @@ async fn enroll_with_code_then_code_is_spent() {
     assert_ne!(stored, code);
     assert!(!stored.contains(&code));
 
-    let mut auth = WebauthnAuthenticator::new(SoftPasskey::new(true));
+    let mut auth = SoftPasskey::new(true);
     let begin = broker
         .post_json("/enroll/begin", &json!({"code": code, "label": "phone"}))
         .await;

@@ -217,7 +217,7 @@ such path, which was searched for on the date above.
 
 | Weakness | How it is countered | Limit |
 |---|---|---|
-| Memory corruption (CWE-787 and others) | Rust with `unsafe_code = "forbid"` in every crate of the workspace ([`Cargo.toml`](../Cargo.toml)). | Dependencies contain `unsafe`, and `webauthn-rs` links OpenSSL. |
+| Memory corruption (CWE-787 and others) | Rust with `unsafe_code = "forbid"` in every crate of the workspace ([`Cargo.toml`](../Cargo.toml)). | Dependencies contain `unsafe`. |
 | SQL injection (CWE-89) | Every query is a constant string with bound parameters (`sqlx`); no query is built with `format!`. | |
 | Cross-site scripting (CWE-79) | `maud` escapes by default and `PreEscaped` is not used. The CSP allows only same-origin scripts and styles. [`warden.js`](../crates/broker/src/approval/warden.js) builds DOM text nodes. `every_page_renders_self_contained` fails on inline styles, external origins or other scripts. | |
 | Cross-site request forgery (CWE-352) | `require_same_origin_json`: every state-changing request needs the exact `Origin` and a JSON content type. | |
@@ -261,7 +261,7 @@ the signed data to `p256`, and the CLI has its own small `ssh-agent` client
 | Relay target login key | Ed25519, refused otherwise | about 128 bits | `ssh-key`, `russh` | `RelayCredential` in [`policy/mod.rs`](../crates/broker/src/policy/mod.rs) |
 | Pinned target host keys | Ed25519, ECDSA P-256, P-384 or P-521, or RSA; verified only | at least 128 bits for the elliptic curves; for RSA, what the operator pinned ([below](#key-lengths)) | `russh`, `ssh-key` | `host_key_algorithms` in [`relay/onward.rs`](../crates/broker/src/relay/onward.rs) |
 | SSH transport (relay, both sides) | `mlkem768x25519-sha256`, `curve25519-sha256`, then Diffie-Hellman with SHA-2: group exchange (at least 3072 bits as a client), groups 14 to 18. ChaCha20-Poly1305, AES-GCM, AES-CTR. HMAC with SHA-2. No compression. | at least 112 bits | `russh` defaults, with `aws-lc-rs` | `SAFE_KEX_ORDER`, `CIPHER_ORDER` and `SAFE_HMAC_ORDER` in `russh` 0.65.0 `negotiation.rs` |
-| Passkeys | ES256 or RS256; user verification required; origin and RP id checked | about 128 bits for ES256 | `webauthn-rs` (OpenSSL) | `COSEAlgorithm::secure_algs` in `webauthn-rs-proto` 0.5.5 |
+| Passkeys | ES256, ES384 or RS256; user verification required; origin and RP id checked | about 128 bits for ES256 | `webauthn-rs` (RustCrypto) | `COSEAlgorithm::secure_algs` in `webauthn-rs-proto` 0.6.2 |
 | TLS out of the broker and CLI | TLS through `rustls`, certificates verified | as `rustls` configures | `reqwest` with `rustls` | `client_for` in [`proxy/client.rs`](../crates/broker/src/proxy/client.rs) |
 | Approval tokens | 256 random bits; stored as SHA-256 | 256 bits | `getrandom`, `sha2` | `approval_token` in [`requests.rs`](../crates/broker/src/requests.rs) |
 | Bearer keys | 256 random bits; stored as SHA-256 | 256 bits | `getrandom`, `sha2` | `AgentKey::generate` in [`agents.rs`](../crates/broker/src/agents.rs) |
