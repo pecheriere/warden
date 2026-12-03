@@ -190,7 +190,7 @@ constructed, so code holding the type does not check again.
 | Unix user | `^[a-z_][a-z0-9_-]{0,31}$` | `UnixUser`, same file |
 | Goal | 1 to 500 characters, one line, no control, separator or invisible characters | `Goal`, same file |
 | Ids | 32 lowercase hex characters | `Id` in [`proto/src/lib.rs`](../crates/proto/src/lib.rs) |
-| Window | `15m`, `30m`, `1h`, `4h` | `Window` in [`proto/src/window.rs`](../crates/proto/src/window.rs) |
+| Window | Whole minutes from `1m` through `365d` | `Window` in [`proto/src/window.rs`](../crates/proto/src/window.rs) |
 | SSH public key in a request | One OpenSSH `ssh-ed25519` key | `check_ed25519` in [`requests.rs`](../crates/broker/src/requests.rs) |
 | Agent signing key | `ssh-ed25519` or `ecdsa-sha2-nistp256`; not `sk-*`, not a certificate, not a published test key | `SigningPublicKey` in [`proto/src/signing.rs`](../crates/proto/src/signing.rs) |
 | Signature headers | Exactly four, each once; visible ASCII; timestamp digits only; nonce 32 hex; signature at most 4096 characters | `SignatureHeaders::parse` in [`signed.rs`](../crates/broker/src/signed.rs) |
@@ -388,8 +388,8 @@ hold several CA keys.
    item with that tag: two is an error, and refused until fixed.
 4. Run `warden-server doctor`: the `ssh-ca` check loads the key. Make one request
    to confirm that a target accepts the new certificate.
-5. Wait for the old certificates to end. Four hours after step 3 is enough, as
-   that is the longest window.
+5. Wait for the last certificate signed by the old CA to expire. The longest
+   possible duration is 365 days after step 3.
 6. Remove the old public key from every target, and reload `sshd` if the key was
    in a `TrustedUserCAKeys` file.
 

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::Value;
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, PrivateKey};
 use warden_broker_proto::Window;
 use warden_broker_proto::github_permissions::PermissionSet;
@@ -150,14 +150,15 @@ async fn github_and_signing_flags() {
     broker.backend.set_commit_signing_key(None);
     let got = offers(&broker, &key).await;
     assert!(got.github.configured);
-    assert_eq!(got.github.max_window, Some(Window::GITHUB_TOKEN_DEFAULT));
+    assert_eq!(got.grant_window_max, Some(Window::MAX));
+    assert_eq!(got.github.max_window, Some(Window::D30));
     assert!(!got.commit_signing.available);
 
     // A release needs a signing key and a release App.
     let signing = || {
         ReleaseSigningKey::for_tests(
             "example-org/example-repo",
-            PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap(),
+            PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap(),
             None,
             false,
         )
@@ -179,17 +180,6 @@ async fn github_and_signing_flags() {
     broker.backend.replace_release_keys(signing());
     broker.backend.set_release_app(None);
     assert!(!offers(&broker, &key).await.releases.available);
-}
-
-#[tokio::test]
-async fn github_window_follows_the_configured_maximum() {
-    let broker = TestBroker::with_github_token_max(Window::H1).await;
-    let key = broker.add_agent("bot").await;
-    broker.backend.set_github_app(Some(github_app_key().0));
-    assert_eq!(
-        offers(&broker, &key).await.github.max_window,
-        Some(Window::H1)
-    );
 }
 
 #[tokio::test]

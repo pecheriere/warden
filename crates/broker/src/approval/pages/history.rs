@@ -7,7 +7,7 @@ use super::end_states::end_state;
 use super::format::secs_label;
 use super::stated::stated_lines;
 use super::{Chip, Nav, empty_icon, fingerprint_forms, layout, utc_parts};
-use crate::requests::{HistoryEntry, LinkHosts, window_label};
+use crate::requests::{HistoryEntry, LinkHosts};
 
 /// Read-only list of recent requests, newest first: a card per request on a
 /// phone, a table from 720 px.
@@ -64,7 +64,7 @@ pub fn history(entries: &[HistoryEntry], hosts: &LinkHosts) -> Markup {
                             td data-label="Window" {
                                 @match entry.granted_secs {
                                     Some(secs) => (secs_label(secs)),
-                                    None => { "asked " (window_label(entry.request.window)) },
+                                    None => { "asked " (entry.request.window.to_string()) },
                                 }
                             }
                         }

@@ -187,11 +187,6 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
-    setup_with_max(Window::GITHUB_TOKEN_DEFAULT).await
-}
-
-/// A broker allowing GitHub token grants of up to `max`.
-async fn setup_with_max(max: Window) -> Setup {
     let upstream = HttpsUpstream::start().await;
     // The approval page reads the installation's permissions at each view.
     upstream.answer_legacy_installation();
@@ -200,7 +195,7 @@ async fn setup_with_max(max: Window) -> Setup {
         upstream.origin().parse().unwrap(),
         upstream.ca_pem().as_bytes().to_vec(),
     );
-    let broker = TestBroker::with_github(api, max, 60).await;
+    let broker = TestBroker::with_github_api(api).await;
     broker.backend.set_github_app(Some(github_app_key().0));
     // Token expiry is judged by the local clock, so the broker keeps the real time.
     broker.clock.set(now());
@@ -532,8 +527,8 @@ async fn other_kinds_still_refuse_a_pending_request_of_another_fingerprint() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_automatic_request_asks_for_no_more_than_the_broker_allows() {
-    let s = setup_with_max(Window::D7).await;
+async fn an_automatic_request_can_be_approved_for_less_than_asked() {
+    let s = setup().await;
     let mut cmd = s.machine.warden();
     cmd.args(["git-credential", "get"]);
     let child = spawn_with_input(&mut cmd, GITHUB_INPUT);
@@ -541,7 +536,7 @@ async fn an_automatic_request_asks_for_no_more_than_the_broker_allows() {
     let status = s.machine.warden().arg("status").output().unwrap();
     let listed = text(&status.stdout);
     assert!(
-        listed.contains(&format!("github token for {REPO} for 7d")),
+        listed.contains(&format!("github token for {REPO} for 30d")),
         "{listed}"
     );
     approve_for(

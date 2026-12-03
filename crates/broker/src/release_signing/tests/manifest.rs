@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::process::Command;
 
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, PrivateKey};
 
 use crate::policy::ReleaseSigningKey;
@@ -253,7 +253,7 @@ fn error_messages_never_quote_the_manifest() {
 
 #[test]
 fn the_signature_verifies_with_ssh_keygen() {
-    let private = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let private = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let public = private.public_key().to_openssh().unwrap();
     let key = ReleaseSigningKey::for_tests("example-owner/example-repo", private, None, false);
     let bytes = warden();

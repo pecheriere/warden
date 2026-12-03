@@ -6,7 +6,7 @@
 
 use sqlx::{Row as _, Sqlite, Transaction};
 use warden_broker_proto::release::{ReleaseGrant, ReleaseTag, RepoName};
-use warden_broker_proto::{Access, AgentName, GrantAccess, Id, Window};
+use warden_broker_proto::{Access, AgentName, GrantAccess, Id};
 
 use super::{PendingView, ReleaseFacts, RequestError, Requests, parse};
 use crate::audit::AuditEvent;
@@ -167,9 +167,7 @@ impl Requests {
         let (Access::Release { .. }, Some(shown)) = (&view.request.access, &view.release) else {
             return Err(RequestError::Internal("not a release request"));
         };
-        let slot = self
-            .release_slot(Window::D1, &view.request.access, &view.agent)
-            .await?;
+        let slot = self.release_slot(&view.request.access, &view.agent).await?;
         let now = self.check_release(&slot).await?;
         if now.tag_in_place != shown.tag_in_place
             || now.on_default_branch != shown.on_default_branch

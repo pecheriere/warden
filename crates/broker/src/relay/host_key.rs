@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use rustix::fs::{Mode, OFlags};
 
-use ssh_key::rand_core::OsRng;
+use ssh_key::private::Ed25519Keypair;
 use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
 use zeroize::Zeroizing;
 
@@ -212,7 +212,12 @@ fn load_owned_by(path: &Path, owner: u32) -> Result<RelayHostKey, HostKeyError> 
 }
 
 fn create(path: &Path) -> Result<RelayHostKey, HostKeyError> {
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)?;
+    let key = {
+        let mut seed = Zeroizing::new([0; 32]);
+        getrandom::fill(seed.as_mut())
+            .map_err(|_| invalid(path, "OS random number generator unavailable"))?;
+        PrivateKey::new(Ed25519Keypair::from_seed(&seed).into(), "")?
+    };
     let text = key.to_openssh(LineEnding::LF)?;
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,

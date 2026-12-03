@@ -93,7 +93,7 @@
     <figure class="phone hero-phone">
       <picture>
         <source srcset="img/approve-ssh-relay-dark.webp" media="(prefers-color-scheme: dark)">
-        <img src="img/approve-ssh-relay-light.webp" width="600" height="1298" fetchpriority="high" alt="warden's approval page on a phone. build-agent asks for ssh deploy@switch-01 through the warden relay, with the goal: Deploy the nightly build. Below are the fingerprint exquisite-nautically-cakewalk-oscillator-angelfish, with ab01-cd01-ef01 in hex, a choice of 15 minutes, 30 minutes, 1 hour or 4 hours, and the buttons Approve with passkey and Deny.">
+        <img src="img/approve-ssh-relay-light.webp" width="600" height="1298" fetchpriority="high" alt="warden's approval page on a phone. build-agent asks for ssh deploy@switch-01 through the warden relay. Below are the fingerprint exquisite-nautically-cakewalk-oscillator-angelfish, with ab01-cd01-ef01 in hex, presets for 15 minutes, 1 day and 30 days and a duration field, and the buttons Approve with passkey and Deny.">
       </picture>
     </figure>
   </div>
@@ -115,7 +115,7 @@
       </article>
       <article class="answer">
         <h3>warden moves the approval to your phone</h3>
-        <p>The agent asks for one piece of access, with a stated goal and a short window. You approve or deny it from wherever you are. Secrets stay in your vault and on your warden server (on the server alone with the weaker local backend). It still needs a person: if nobody answers, the request expires after 10 minutes and the agent has to ask again, and a grant lasts at most 4 hours, or for signing commits and GitHub tokens, which you can approve for longer, 30 days by default. If you are asleep, the agent waits.</p>
+        <p>The agent asks for one piece of access, with a stated goal and a proposed duration. You can edit it, approve it, or deny it from wherever you are. Secrets stay in your vault and on your warden server (on the server alone with the weaker local backend). It still needs a person: if nobody answers, the request expires after 10 minutes and the agent has to ask again, and you can approve a grant for 1 minute to 365 days. If you are asleep, the agent waits.</p>
       </article>
     </div>
   </div>
@@ -150,11 +150,11 @@
       </li>
       <li class="step third">
         <h3>You approve with a passkey</h3>
-        <p>The page shows the goal, the exact access and a fingerprint to compare with the agent's. You pick a window from 15 minutes to 4 hours, capped by the target's policy.</p>
+        <p>The page shows the goal, the exact access and a fingerprint to compare with the agent's. Edit the requested duration from 1 minute to 365 days, or tap a preset for 15 minutes, 1 day, or 30 days.</p>
         <figure class="phone">
           <picture>
             <source srcset="img/approve-api-read-only-dark.webp" media="(prefers-color-scheme: dark)">
-            <img src="img/approve-api-read-only-light.webp" width="600" height="1298" loading="lazy" decoding="async" alt="The approval page for an API request. build-agent asks to use secret home-api for GET on https://api.example.com/v1/devices/, with a Read-only badge and the goal: Read device status. Below are the fingerprint exquisite-nautically-cakewalk-oscillator-angelfish, with ab01-cd01-ef01 in hex, a choice of 15 minutes, 30 minutes or 1 hour, and the buttons Approve with passkey and Deny.">
+            <img src="img/approve-api-read-only-light.webp" width="600" height="1298" loading="lazy" decoding="async" alt="The approval page for an API request. build-agent asks to use secret home-api for GET on https://api.example.com/v1/devices/, with a Read-only badge. Below are the fingerprint exquisite-nautically-cakewalk-oscillator-angelfish, with ab01-cd01-ef01 in hex, presets for 15 minutes, 1 day and 30 days and a duration field, and the buttons Approve with passkey and Deny.">
           </picture>
         </figure>
       </li>
@@ -253,7 +253,7 @@
         <h3><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-lock"/></svg>What warden is built to hold</h3>
         <ul class="plain">
           <li><strong>An agent can only ask.</strong> Every grant needs a WebAuthn assertion from your enrolled passkey, tied to one request and one window.</li>
-          <li><strong>Grants are bounded.</strong> At most 4 hours, one target or secret, and the account or methods you approved. There is no "always allow". In SSH certificate mode the time limit is on new logins: a session already open keeps running. Signing commits and GitHub tokens are the longer grants; a release grant lasts a day, for one tag at one commit. warden keeps the signing key and records each signature, but a signature means warden signed for that agent, not that you reviewed the change. A GitHub token is the one credential the agent holds: it lasts an hour, covers one repository you approved, and revoking the grant does not recall one already minted.</li>
+          <li><strong>Grants are bounded.</strong> A grant lasts for the duration you approve, from 1 minute to 365 days. In SSH certificate mode the time limit is on new logins: a session already open keeps running. A release grant covers one tag at one commit. warden keeps the signing key and records each signature, but a signature means warden signed for that agent, not that you reviewed the change. A GitHub token is the one credential the agent holds: it lasts an hour, covers one repository you approved, and revoking the grant does not recall one already minted.</li>
           <li><strong>The approval page stays off agent machines.</strong> Your tailnet policy grants it to your phone only, so an injected agent cannot put a prompt in front of you on a machine it controls. You set this policy: warden itself only checks that the caller is the owner.</li>
           <li><strong>Nothing on the internet.</strong> warden is reachable only over your tailnet, and refuses requests that arrive through Tailscale Funnel.</li>
           <li><strong>Open source.</strong> MIT or Apache-2.0, written in Rust with <code>unsafe</code> forbidden in its own crates. The <a href="https://github.com/pecheriere/warden/blob/main/docs/threat-model.md">threat model</a> is public.</li>

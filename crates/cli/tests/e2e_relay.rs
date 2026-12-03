@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::Value;
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use warden_broker::policy::{Listing, RelayCredential, SshMode, SshTarget};
 use warden_broker::testkit::sshd::{Sshd, SshdLogin, current_user};
@@ -65,7 +65,7 @@ async fn setup(login: &SshdLogin, credential: RelayCredential) -> Setup {
 
 /// A key target: the onward login key is the credential.
 async fn key_setup() -> (Setup, PrivateKey) {
-    let onward = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let onward = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let s = setup(
         &SshdLogin::Key(onward.public_key().clone()),
         RelayCredential::Key(onward.to_openssh(LineEnding::LF).unwrap()),

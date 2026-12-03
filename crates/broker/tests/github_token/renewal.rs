@@ -7,9 +7,7 @@ use warden_broker::testkit::TestBroker;
 use warden_broker::testkit::upstream::{HttpsUpstream, Scripted};
 use warden_broker_proto::Window;
 use warden_broker_proto::github_permissions::PermissionSet;
-use warden_broker_proto::github_token::{
-    EXTRA_NOT_ALLOWED, INSTALLATION_LACKS, NOT_CONFIGURED, SENSITIVE_WINDOW,
-};
+use warden_broker_proto::github_token::{EXTRA_NOT_ALLOWED, INSTALLATION_LACKS, NOT_CONFIGURED};
 
 use super::extras::{LEGACY, REPO, allow, approve_with_extras};
 use super::permissions::{WITH_CHECKS, set, set_default};
@@ -75,7 +73,8 @@ async fn renewing_takes_one_passkey_approval_and_replaces_the_grant() {
     // The same length as the grant it renews.
     let page = broker.get(&format!("/approve/{token}")).await;
     assert!(
-        page.body.contains(r#"value="30d" checked"#),
+        page.body
+            .contains(r#"id="grant-window" type="text" value="30d""#),
         "{}",
         page.body
     );
@@ -108,14 +107,17 @@ async fn renewing_takes_one_passkey_approval_and_replaces_the_grant() {
 }
 
 #[tokio::test]
-async fn renewing_asks_for_no_more_than_the_server_now_allows() {
+async fn renewal_keeps_a_custom_window_as_its_starting_value() {
     let (broker, _, upstream) = configured_on_fake().await;
-    let old = approve(&broker, &upstream, "bot", Window::D30).await;
-    let broker = broker.restart_with_github_token_max(Window::D7).await;
+    let old = approve(&broker, &upstream, "bot", "123d4h5m".parse().unwrap()).await;
     let token = renew(&broker, &upstream, &old).await;
     let page = broker.get(&format!("/approve/{token}")).await;
-    assert!(page.body.contains(r#"value="7d" checked"#), "{}", page.body);
-    assert!(!page.body.contains(r#"value="30d""#), "{}", page.body);
+    assert!(
+        page.body
+            .contains(r#"id="grant-window" type="text" value="123d4h5m""#),
+        "{}",
+        page.body
+    );
 }
 
 #[tokio::test]
@@ -138,7 +140,12 @@ async fn a_request_already_waiting_is_what_renewing_opens() {
     // With the goal and window its agent gave, not the grant's.
     let page = broker.get(&format!("/approve/{token}")).await;
     assert!(page.body.contains("again"), "{}", page.body);
-    assert!(page.body.contains(r#"value="7d" checked"#), "{}", page.body);
+    assert!(
+        page.body
+            .contains(r#"id="grant-window" type="text" value="7d""#),
+        "{}",
+        page.body
+    );
 }
 
 #[tokio::test]
@@ -562,7 +569,7 @@ async fn renewal_with_disallowed_extra_is_unapprovable_and_says_which() {
 }
 
 #[tokio::test]
-async fn renewal_of_sensitive_grant_keeps_a_short_window() {
+async fn renewal_can_extend_a_sensitive_grant() {
     let (broker, _key, upstream) = configured_on_fake().await;
     allow(&broker, LEGACY, "workflows:write");
     let old = approve_with_extras(
@@ -574,13 +581,7 @@ async fn renewal_of_sensitive_grant_keeps_a_short_window() {
     )
     .await;
     let token = renew(&broker, &upstream, &old).await;
-    // Whatever the owner chooses, the renewal is never a long grant holding it.
-    for window in [Window::D1, Window::D30] {
-        let begin = broker.begin_approval(&token, window).await;
-        assert_eq!(begin.status, StatusCode::BAD_REQUEST, "{}", begin.body);
-        assert!(begin.body.contains(SENSITIVE_WINDOW), "{}", begin.body);
-    }
-    let approved = broker.approve(&token, Window::H1).await;
+    let approved = broker.approve(&token, Window::D30).await;
     assert_eq!(approved.status, StatusCode::OK, "{}", approved.body);
     assert_eq!(extras_of_bot(&broker).await, Some(set("workflows:write")));
     assert_ne!(minting_with(&broker).await.as_deref(), Some(old.as_str()));

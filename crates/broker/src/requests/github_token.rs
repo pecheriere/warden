@@ -8,11 +8,9 @@
 
 use sqlx::Row as _;
 use warden_broker_proto::github_permissions::PermissionSet;
-use warden_broker_proto::github_token::{GrantRepository, SENSITIVE_WINDOW};
+use warden_broker_proto::github_token::GrantRepository;
 use warden_broker_proto::release::RepoName;
-use warden_broker_proto::{
-    AgentName, GithubTokenAccess, GithubTokenGrant, GrantAccess, Id, Window,
-};
+use warden_broker_proto::{AgentName, GithubTokenGrant, GrantAccess, Id};
 
 use super::github_pick::{Candidate, Pick, pick};
 use super::{RequestError, Requests, parse};
@@ -54,39 +52,7 @@ pub enum GithubLookup {
 /// every agent shares, or fill the audit log.
 pub const MINTS_PER_HOUR: u32 = 60;
 
-/// Whether a GitHub token grant may have `window`, under the server's `max`.
-pub(super) fn check_window(window: Window, max: Window) -> Result<(), String> {
-    if !window.is_github_token() {
-        return Err("a GitHub token grant lasts 1d, 7d or 30d".to_owned());
-    }
-    super::check_window(window, max, "GitHub tokens")
-}
-
-/// Whether a GitHub token request for `access` may have `window`, under the
-/// server's `max`: a request whose extra permissions include a sensitive one only
-/// the short windows, any other only the long ones.
-pub(super) fn check_window_for(
-    window: Window,
-    max: Window,
-    access: &GithubTokenAccess,
-) -> Result<(), String> {
-    if !access.has_sensitive_extra() {
-        return check_window(window, max);
-    }
-    if !window.is_github_token_sensitive() {
-        return Err(SENSITIVE_WINDOW.to_owned());
-    }
-    super::check_window(window, max, "GitHub tokens")
-}
-
 impl Requests {
-    /// Allow GitHub token grants of up to `max`, instead of the default 30 days.
-    #[must_use]
-    pub const fn with_github_token_max(mut self, max: Window) -> Self {
-        self.github_token_max = max;
-        self
-    }
-
     /// Allow each agent `limit` GitHub tokens per hour, instead of
     /// [`MINTS_PER_HOUR`].
     #[must_use]
@@ -119,23 +85,13 @@ impl Requests {
         Ok(taken > 0)
     }
 
-    /// The longest GitHub token grant the server allows.
-    #[must_use]
-    pub const fn github_token_max(&self) -> Window {
-        self.github_token_max
-    }
-
     /// What a GitHub token grant would be bound to now: the App the broker holds.
     ///
     /// # Errors
     /// [`RequestError::Rejected`] if the broker holds no App,
     /// [`RequestError::Unavailable`] if it cannot be read.
     pub(super) async fn github_token_policy(&self) -> Result<GithubTokenPolicy, RequestError> {
-        Ok(self
-            .backend
-            .github_app()
-            .await?
-            .policy(self.github_token_max))
+        Ok(self.backend.github_app().await?.policy())
     }
 
     /// The GitHub token grant `agent` may mint with now for `repository`, matched

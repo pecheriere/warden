@@ -37,12 +37,8 @@ and nothing else that needs root.
    address     web-01.example.com
    mode        cert
    users       build-agent
-   max_window  30m
    host_keys   ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... root@web-01
    ```
-
-A `max_window` of `30m` means a request for longer is refused, whatever the
-goal says.
 
 ### What the agent runs
 
@@ -99,7 +95,6 @@ The secret's item in the `Warden` vault (category API Credential, tag
 ```
 website      https://home.example.com
 credential   ••••••••••••••••
-max_window   30m
 methods      GET, POST
 path_prefix  /api/
 ```
@@ -169,7 +164,7 @@ warden http home-api DELETE https://home.example.com/api/states/climate.living_r
 ```
 
 ```
-warden: no active grant for home-api allows DELETE /api/states/climate.living_room. If the task needs it, ask the owner with: warden request api home-api --methods DELETE --for <window> --goal <goal> (window: the shortest of 15m, 30m, 1h or 4h that covers the work; goal: what you will do and why)
+warden: no active grant for home-api allows DELETE /api/states/climate.living_room. If the task needs it, ask the owner with: warden request api home-api --methods DELETE --for <window> --goal <goal> (window: the shortest duration that covers the work, from 1m to 365d; goal: what you will do and why)
 ```
 
 Here the task does not need it, so the agent stops there. The broker would

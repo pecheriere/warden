@@ -25,7 +25,8 @@ async fn renewing_takes_one_passkey_approval_and_replaces_the_grant() {
     // The same length as the grant it renews.
     let page = broker.get(&format!("/approve/{}", token_of(&link))).await;
     assert!(
-        page.body.contains(r#"value="30d" checked"#),
+        page.body
+            .contains(r#"id="grant-window" type="text" value="30d""#),
         "{}",
         page.body
     );
@@ -149,7 +150,12 @@ async fn a_request_already_waiting_is_what_renewing_opens() {
     // With the goal and window its agent gave, not the grant's, and the page says so.
     let page = broker.get(&format!("/approve/{}", token_of(&link))).await;
     assert!(page.body.contains("again"), "{}", page.body);
-    assert!(page.body.contains(r#"value="7d" checked"#), "{}", page.body);
+    assert!(
+        page.body
+            .contains(r#"id="grant-window" type="text" value="7d""#),
+        "{}",
+        page.body
+    );
 }
 
 fn renewal_notices(broker: &TestBroker) -> Vec<warden_broker::notify::Doorbell> {

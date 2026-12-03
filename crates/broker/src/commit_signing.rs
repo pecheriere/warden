@@ -83,7 +83,7 @@ fn signed_commit_id(payload: &[u8], parsed: &ParsedCommit, signature: &str) -> S
 
 #[cfg(test)]
 mod tests {
-    use ssh_key::rand_core::OsRng;
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use ssh_key::{Algorithm, PrivateKey};
 
     use super::{payload, sign};
@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn signatures_verify_in_the_git_namespace_only() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let public = key.public_key().clone();
         let body = b"tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n\
             author A <a@example.com> 1 +0000\ncommitter A <a@example.com> 1 +0000\n\nm\n";

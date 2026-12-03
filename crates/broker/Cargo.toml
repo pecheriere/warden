@@ -52,9 +52,8 @@ serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
-# ECDSA P-256 signing keys (Secure Enclave, TPM, PIV) are parsed by `ssh-key`
-# and verified with `p256` directly, see `signed.rs`. `ssh-key`'s own `p256`
-# feature must stay off: it pulls in crypto-bigint 0.5 (RUSTSEC-2026-0387).
+# ECDSA P-256 signing keys are parsed by `ssh-key` and verified with `p256`
+# directly using the signature checks in `signed.rs`.
 p256.workspace = true
 ssh-key = { workspace = true, features = ["ed25519", "getrandom"] }
 ssh-encoding.workspace = true

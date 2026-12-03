@@ -716,7 +716,10 @@ mod tests {
             key
         );
         assert_eq!(SigningPublicKey::parse(key.openssh()).unwrap(), key);
-        assert_eq!(key.clone().into_public_key().comment(), "");
+        assert_eq!(
+            key.clone().into_public_key().comment().as_str().unwrap(),
+            ""
+        );
         let p256 = SigningPublicKey::parse(P256).unwrap();
         assert_eq!(p256.openssh(), P256.strip_suffix(" bot@host").unwrap());
     }

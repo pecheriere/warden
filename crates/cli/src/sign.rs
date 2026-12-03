@@ -376,9 +376,9 @@ mod tests {
 
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use sha2::{Digest as _, Sha256};
     use ssh_encoding::Decode as _;
-    use ssh_key::rand_core::OsRng;
     use ssh_key::{Algorithm, HashAlg, PrivateKey, SshSig};
     use warden_broker::signed::sshsig_verifies;
     use warden_broker::test_keys::{P256, random_key};
@@ -506,7 +506,7 @@ mod tests {
     #[tokio::test]
     async fn each_request_gets_a_fresh_nonce() {
         let agent = TestAgent::start();
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         agent.add(&key);
         let signer = signer(&key, &agent.socket);
         let a = signer.sign_request("GET", "/v1/grants", b"").await.unwrap();
@@ -521,7 +521,7 @@ mod tests {
     #[tokio::test]
     async fn agent_without_the_key_is_named_in_the_error() {
         let agent = TestAgent::start();
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let signer = signer(&key, &agent.socket);
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
         let socket = agent.socket.display().to_string();
@@ -556,10 +556,10 @@ mod tests {
 
     #[test]
     fn signing_key_types() {
-        let ed = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let ed = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let line = format!("{} me@host\n", ed.public_key().to_openssh().unwrap());
         let parsed = parse_signing_key(&line).unwrap();
-        assert_eq!(parsed.comment(), "");
+        assert_eq!(parsed.comment().as_str().unwrap(), "");
         assert_eq!(parsed.key_data(), ed.public_key().key_data());
         let p256 = random_key(P256);
         assert!(parse_signing_key(&p256.public_key().to_openssh().unwrap()).is_ok());
@@ -623,7 +623,7 @@ mod tests {
     #[test]
     fn public_key_file_is_read_and_bounded() {
         let dir = tempfile::tempdir().unwrap();
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let path = dir.path().join("k.pub");
         std::fs::write(
             &path,
@@ -650,7 +650,7 @@ mod tests {
 
     #[test]
     fn debug_shows_the_fingerprint_not_the_key() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let shown = format!("{:?}", signer(&key, Path::new("/s")));
         assert!(shown.contains("SHA256:"), "{shown}");
     }

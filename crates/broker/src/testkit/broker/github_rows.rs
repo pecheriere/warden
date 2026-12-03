@@ -51,7 +51,7 @@ impl TestBroker {
             .github_app()
             .await
             .expect("the broker holds an App");
-        let policy = key.policy(self.state.requests.github_token_max());
+        let policy = key.policy();
         let now = self.clock.now();
         let window = Window::D30;
         let grant_id = Id::random();

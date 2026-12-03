@@ -178,7 +178,7 @@ pub fn grants(
                                 GrantAccess::CommitSigning(_)
                                     | GrantAccess::GithubToken(_)
                                     | GrantAccess::Release(_)
-                            ) {
+                            ) || grant.not_after.saturating_sub(now) >= 86_400 {
                                 (ends(grant.not_after, now))
                             } @else {
                                 span {

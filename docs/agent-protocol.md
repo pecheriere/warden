@@ -551,9 +551,9 @@ Not signed (the tailnet policy still decides who can reach it). `200`:
 ```
 
 `protocols` lists the signing protocols the broker accepts; `audience` is
-the value to pin (section 2). `github_token_max_window` is the longest GitHub token grant
-the broker allows (`1d`, `7d` or `30d`, from `WARDEN_GITHUB_TOKEN_MAX_WINDOW`): a request
-for a longer one is refused. `scoped_github_tokens` is `true` when the broker scopes GitHub
+the value to pin (section 2). `github_token_max_window` is retained as a legacy hint for
+choosing an automatic GitHub request duration. The shared maximum is advertised as
+`grant_window_max` in `GET /v1/offers`. `scoped_github_tokens` is `true` when the broker scopes GitHub
 grants and tokens to repositories (a client that asks for either must refuse a broker that
 leaves it out or says `false`). `github_token_permissions` is `true` when a request may name
 `extra_permissions` and a mint may name `permissions`; a broker that leaves it out or says
@@ -568,7 +568,7 @@ Ask the owner for access. Signed; JSON body:
 |-------|------|---------|
 | `goal` | string | Why access is needed: what you will do and why, naming the change, issue or error. 1 to 500 characters after trimming whitespace, one line: no control characters, no line or paragraph separators (U+2028, U+2029) and no invisible characters (Unicode category Cf: bidi controls, zero-width characters, BOM, soft hyphen…; the Hangul fillers, the combining grapheme joiner, the variation selectors other than U+FE0E and U+FE0F, which emoji use, and the blank braille pattern). The session label and the working directory of an automatic request follow the same rule. Requests stored by an earlier version, which refused only control and Cf characters (and separators in a label), are still read and answered as they are. The owner decides on it alone; the notification shows the first 200 characters. |
 | `access` | object | What is asked for; see below. |
-| `window` | string | How long the access should last: `15m`, `30m`, `1h` or `4h`, for commit signing, and nothing else, `1d`, `7d`, `30d` or `90d`, and for GitHub tokens, and nothing else, `1d`, `7d` or `30d`, or, when `extra_permissions` holds a sensitive permission, `15m`, `30m` or `1h` and nothing else. The target's or secret's policy caps it, for commit signing the server's `WARDEN_COMMIT_SIGNING_MAX_WINDOW`, and for GitHub tokens `WARDEN_GITHUB_TOKEN_MAX_WINDOW`. The owner chooses the window when approving, anything up to that cap, so it may be shorter or longer than the one asked for. |
+| `window` | string | Requested duration for any grant kind, from `1m` through `365d` in whole minutes. Use lowercase days, hours and minutes in descending order, such as `2h30m`. The owner can edit the duration within the same range before approving. |
 | `session` | string, optional | The name the session states for itself, shown to the owner as the agent's claim, and written to the notification and the audit log. 1 to 64 characters after trimming whitespace, under the rules of `goal`, and no line or paragraph separators. |
 | `link` | string, optional | A page about this work, shown to the owner as the agent's claim, and in no notification and no audit entry. `https://<host>/<path>`, at most 256 bytes: lowercase `https://`, a host name of letters, digits, dots and hyphens (no user, password, port, IP address or percent-encoding; an international name as `xn--…`), and a path of printable ASCII without a backslash, a query or a fragment. A `400` otherwise, without quoting the value, and also if the host is not in the owner's [`WARDEN_REQUEST_LINK_HOSTS`](configuration.md#links-in-requests), which is empty by default. It is stored and hashed in its normal form: the host in lowercase, a path of at least `/`, dot segments resolved, and characters such as `<` percent-encoded. |
 
@@ -825,6 +825,7 @@ holds decisions and grants. The broker's own log notes that an agent listed offe
 
 ```json
 {
+  "grant_window_max":"365d",
   "ssh_targets": [
     {"name":"web-01","users":["deploy"],"max_window":"1h","mode":"cert",
      "destination":{"host":"web-01.example.internal","port":22}},
@@ -853,8 +854,9 @@ holds decisions and grants. The broker's own log notes that an agent listed offe
   leniently by a client (an unknown name is text). Both are left out when no GitHub App is
   configured, and when the owner's fields cannot be read, which marks `github` unavailable;
   `extra_permissions` is also left out when the owner listed none beyond `metadata`. The CLI shows a sensitive extra marked.
-- `github.max_window` is present only when a GitHub App is configured. No repository is
-  named: the broker does not list the repositories it covers.
+- When `grant_window_max` is present, it applies to every grant kind. The per-offer
+  `max_window` fields are compatibility metadata. `github.max_window` is present only
+  when a GitHub App is configured. Repositories are checked individually.
 - A part the broker could not read is named in `unavailable` and the rest stands. Only
   when SSH targets, API secrets and commit signing all fail, the three parts every
   backend reads from its store, is the answer `503` `BACKEND_UNAVAILABLE`, like the
@@ -1266,8 +1268,8 @@ Asked for with the `release` access above and a `window` of `1d`:
 `steps` is what the owner approved: `tag` is false when the tag was already in place, `manifest`
 is the file name of the manifest the broker signs (absent when it signs none) and `publish` is
 whether it publishes the draft release. `digest` binds the grant to the facts and the key the
-owner saw. There is nothing to install. The grant lasts one day from approval, is not renewable,
-and ends when every step it covers is done. `warden release tag`, `sign-manifest` and `publish` make
+owner saw. There is nothing to install. The grant lasts for the approved duration or until
+every covered step is done, whichever comes first. `warden release tag`, `sign-manifest` and `publish` make
 the three calls below.
 
 #### `POST /v1/release/tag`
@@ -1361,7 +1363,7 @@ last step is done.
 ### GitHub token grants (`"kind":"github_token"`)
 
 Asked for with `{"kind":"github_token","repositories":["example-owner/example-repo"]}` as
-`access` and a `window` of `1d`, `7d` or `30d` (`15m`, `30m` or `1h` with a sensitive extra). `repositories` is one to 10 distinct
+`access` and a `window` in the shared duration range. `repositories` is one to 10 distinct
 `owner/name` values (repeats are compared ignoring case); it is required, and a request
 without it is refused. The CLI's own requests for `git` and `gh` also set `automatic` (`by`:
 `git_credential` or `gh_wrapper`, and an optional `dir`), with exactly one repository, so that
@@ -1390,23 +1392,19 @@ unless noted, and fixed apart from the name:
 - `this broker does not allow that extra GitHub permission: ` and the permission
   (`EXTRA_NOT_ALLOWED`), or `<name>:<level> (only <level> is allowed)` when a lower level
   is listed.
-- `a GitHub token grant with a sensitive permission lasts 15m, 30m or 1h`
-  (`SENSITIVE_WINDOW`): the window of a request with a sensitive extra, which the owner also
-  cannot approve for longer. Any other request takes `1d`, `7d` or `30d`.
 
 An agent has one pending request per repositories and set of extras (the owner's default
 is not part of it): asking with other extras creates another request, and asking again with the
 same extras returns the pending one, as before.
 
-An extra outside the owner's allowlist and a sensitive extra for a longer window are each
-written to the audit log as `github_token_refused`, with no grant, the fixed text and a known
+An extra outside the owner's allowlist is written to the audit log as `github_token_refused`, with no grant, the fixed text and a known
 permission name, never the request's own words.
 
-A renewal keeps the extras and, for a sensitive grant, a short window. If the allowlist no
+A renewal starts with the previous approved duration and keeps the extras. If the allowlist no
 longer holds an extra, the renewal is made and the approval page says which, and cannot be approved.
 
 The request is refused with a `400` when the broker holds no GitHub App
-(`GitHub tokens are not configured on this broker`), and for a window outside the three (or, with a sensitive extra, outside the short ones).
+(`GitHub tokens are not configured on this broker`).
 There is nothing to install and the grant id is not needed: `POST /v1/github-token` picks
 among the agent's active grants for the named repository, read anew for each token, as
 [above](#post-v1github-token) says. An agent may

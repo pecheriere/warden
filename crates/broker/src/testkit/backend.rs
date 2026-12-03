@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ssh_key::rand_core::OsRng;
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use ssh_key::{Algorithm, PrivateKey, PublicKey};
 use url::Url;
 use warden_broker_proto::release::RepoName;
@@ -70,9 +70,11 @@ impl FakeBackend {
             targets: Mutex::new(HashMap::from([(pi.name.as_str().to_owned(), (pi, None))])),
             api_secrets: Mutex::new(HashMap::new()),
             api_swap: Mutex::new(None),
-            ca: PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("CA key generation"),
+            ca: PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
+                .expect("CA key generation"),
             commit_signing: Mutex::new(Some(
-                PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("key generation"),
+                PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
+                    .expect("key generation"),
             )),
             commit_signing_outage: Mutex::new(None),
             commit_signing_reads: std::sync::atomic::AtomicUsize::new(0),
@@ -101,7 +103,7 @@ impl FakeBackend {
     /// If no key can be generated.
     #[must_use]
     pub fn pi_target() -> SshTarget {
-        let host_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+        let host_key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
             .expect("host key generation")
             .public_key()
             .clone();
@@ -128,7 +130,7 @@ impl FakeBackend {
     /// If no key can be generated.
     #[must_use]
     pub fn relay_target() -> SshTarget {
-        let host_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+        let host_key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
             .expect("host key generation")
             .public_key()
             .clone();

@@ -67,7 +67,7 @@ pub struct SshTarget {
     pub mode: SshMode,
     /// Unix users that may be requested.
     pub users: Vec<UnixUser>,
-    /// Longest window that may be granted.
+    /// Legacy duration metadata for older agents reading offers.
     pub max_window: Window,
     /// Public host keys of the target (any OpenSSH algorithm).
     pub host_keys: Vec<PublicKey>,

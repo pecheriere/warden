@@ -9,7 +9,6 @@ use serde_json::Value;
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
 use url::Url;
-use warden_broker_proto::Window;
 
 use super::{
     CapturingNotifier, FakeBackend, ManualClock, RELAY_PUBLIC_HOST, RELAY_PUBLIC_PORT,
@@ -94,11 +93,9 @@ struct Limits {
     requests: RequestLimits,
     link_hosts: LinkHosts,
     body_read_timeout: BodyReadTimeout,
-    commit_signing_max: Window,
     commit_signing_per_day: u32,
     proxy_calls_per_day: u32,
     relay_sessions_per_day: u32,
-    github_token_max: Window,
     github_token_per_hour: u32,
     github_api: GithubApi,
 }
@@ -109,11 +106,9 @@ impl Default for Limits {
             proxy: ProxyLimits::default(),
             requests: RequestLimits::default(),
             body_read_timeout: BodyReadTimeout::default(),
-            commit_signing_max: Window::COMMIT_SIGNING_DEFAULT,
             commit_signing_per_day: crate::requests::SIGNATURES_PER_DAY,
             proxy_calls_per_day: crate::requests::CALLS_PER_DAY,
             relay_sessions_per_day: crate::requests::SESSIONS_PER_DAY,
-            github_token_max: Window::GITHUB_TOKEN_DEFAULT,
             github_token_per_hour: crate::requests::MINTS_PER_HOUR,
             github_api: GithubApi::public(),
             link_hosts: LinkHosts::default(),
@@ -267,36 +262,6 @@ impl TestBroker {
         .await
     }
 
-    /// Like [`TestBroker::new`], with `WARDEN_COMMIT_SIGNING_MAX_WINDOW` at this.
-    ///
-    /// # Panics
-    /// If any part of the setup fails.
-    pub async fn with_commit_signing_max(commit_signing_max: Window) -> Self {
-        Self::fresh(
-            Limits {
-                commit_signing_max,
-                ..Limits::default()
-            },
-            Some(format!("{RELAY_PUBLIC_HOST}:{RELAY_PUBLIC_PORT}")),
-        )
-        .await
-    }
-
-    /// Like [`TestBroker::new`], with `WARDEN_GITHUB_TOKEN_MAX_WINDOW` at this.
-    ///
-    /// # Panics
-    /// If any part of the setup fails.
-    pub async fn with_github_token_max(github_token_max: Window) -> Self {
-        Self::fresh(
-            Limits {
-                github_token_max,
-                ..Limits::default()
-            },
-            Some(format!("{RELAY_PUBLIC_HOST}:{RELAY_PUBLIC_PORT}")),
-        )
-        .await
-    }
-
     /// Like [`TestBroker::new`], minting GitHub tokens at `github_api` instead of
     /// the public API.
     ///
@@ -314,20 +279,15 @@ impl TestBroker {
     }
 
     /// Like [`TestBroker::new`], minting GitHub tokens at `github_api`, with
-    /// `WARDEN_GITHUB_TOKEN_MAX_WINDOW` at `github_token_max` and `per_hour` tokens
+    /// `per_hour` tokens
     /// per agent per hour.
     ///
     /// # Panics
     /// If any part of the setup fails.
-    pub async fn with_github(
-        github_api: GithubApi,
-        github_token_max: Window,
-        per_hour: u32,
-    ) -> Self {
+    pub async fn with_github(github_api: GithubApi, per_hour: u32) -> Self {
         Self::fresh(
             Limits {
                 github_api,
-                github_token_max,
                 github_token_per_hour: per_hour,
                 ..Limits::default()
             },
@@ -470,16 +430,6 @@ impl TestBroker {
         self.restart_with(None).await
     }
 
-    /// Like [`TestBroker::restart`], but the broker comes back with
-    /// `WARDEN_GITHUB_TOKEN_MAX_WINDOW` at `github_token_max`.
-    ///
-    /// # Panics
-    /// If any part of the setup fails.
-    pub async fn restart_with_github_token_max(mut self, github_token_max: Window) -> Self {
-        self.limits.github_token_max = github_token_max;
-        self.restart().await
-    }
-
     async fn restart_with(mut self, relay: Option<String>) -> Self {
         // Stop serving first, as an exiting process would; the ports stay
         // held, refusing connections until the new broker serves on them.
@@ -563,11 +513,9 @@ impl TestBroker {
             relay_endpoint,
         )
         .with_limits(limits.requests)
-        .with_commit_signing_max(limits.commit_signing_max)
         .with_commit_signing_per_day(limits.commit_signing_per_day)
         .with_proxy_calls_per_day(limits.proxy_calls_per_day)
         .with_relay_sessions_per_day(limits.relay_sessions_per_day)
-        .with_github_token_max(limits.github_token_max)
         .with_github_token_per_hour(limits.github_token_per_hour)
         .with_github_api(limits.github_api.clone())
         .with_link_hosts(limits.link_hosts.clone())

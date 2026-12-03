@@ -29,7 +29,11 @@ async fn oversized_body_refused_before_verification() {
 
     // Badly signed and too large: 413 too, the body is read first.
     let mut parts = head(broker.signed_request(&key, "bot", "POST", "/v1/requests", Vec::new()));
-    let stranger = PrivateKey::random(&mut ssh_key::rand_core::OsRng, Algorithm::Ed25519).unwrap();
+    let stranger = PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        Algorithm::Ed25519,
+    )
+    .unwrap();
     set_signature(
         &mut parts,
         &sign_with(&stranger, NAMESPACE, HashAlg::Sha512, "x"),

@@ -9,11 +9,11 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use p256::ecdsa::SigningKey;
 use p256::ecdsa::signature::Signer as _;
 use ssh_encoding::{Decode as _, Encode as _};
 use ssh_key::private::{EcdsaKeypair, KeypairData};
-use ssh_key::rand_core::{OsRng, RngCore as _};
 use ssh_key::{Algorithm, EcdsaCurve, HashAlg, LineEnding, Mpint, PrivateKey, Signature, SshSig};
 
 /// `ecdsa-sha2-nistp256`.
@@ -28,11 +28,11 @@ pub const P256: Algorithm = Algorithm::Ecdsa {
 #[must_use]
 pub fn random_key(algorithm: Algorithm) -> PrivateKey {
     if algorithm != P256 {
-        return PrivateKey::random(&mut OsRng, algorithm).expect("key generation");
+        return PrivateKey::random(&mut UnwrapErr(SysRng), algorithm).expect("key generation");
     }
     let mut scalar = [0_u8; 32];
     loop {
-        OsRng.fill_bytes(&mut scalar);
+        getrandom::fill(&mut scalar).expect("OS randomness");
         if let Some(key) = p256_key(&scalar) {
             return key;
         }
@@ -60,7 +60,6 @@ fn p256_key(scalar: &[u8; 32]) -> Option<PrivateKey> {
         .encode(&mut encoded)
         .expect("encode point");
     Mpint::from_positive_bytes(scalar)
-        .expect("scalar")
         .encode(&mut encoded)
         .expect("encode scalar");
     let keypair = EcdsaKeypair::decode(&mut encoded.as_slice()).expect("decode keypair");
@@ -83,7 +82,6 @@ pub fn sign(key: &PrivateKey, namespace: &str, hash: HashAlg, message: &[u8]) ->
     let mut raw = Vec::new();
     for part in [r.as_slice(), s.as_slice()] {
         Mpint::from_positive_bytes(part)
-            .expect("signature part")
             .encode(&mut raw)
             .expect("encode signature part");
     }
