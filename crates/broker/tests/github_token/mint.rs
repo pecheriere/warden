@@ -118,7 +118,7 @@ async fn mints_are_capped_per_agent_per_hour() {
         upstream.origin().parse().unwrap(),
         upstream.ca_pem().as_bytes().to_vec(),
     );
-    let (broker, key) = configured(TestBroker::with_github(api, Window::D30, 2).await).await;
+    let (broker, key) = configured(TestBroker::with_github(api, 2).await).await;
     approve(&broker, &upstream, "bot", Window::D30).await;
     for _ in 0..2 {
         upstream.script_github_token(created(&broker, TOKEN));
@@ -416,7 +416,7 @@ async fn hourly_limit_survives_restart() {
         upstream.origin().parse().unwrap(),
         upstream.ca_pem().as_bytes().to_vec(),
     );
-    let (broker, key) = configured(TestBroker::with_github(api, Window::D30, 2).await).await;
+    let (broker, key) = configured(TestBroker::with_github(api, 2).await).await;
     broker
         .insert_scoped_github_grant("bot", &[("example-owner/example-repo", 1001)])
         .await;
@@ -576,7 +576,7 @@ async fn unreachable_repository_costs_the_hourly_budget() {
         upstream.origin().parse().unwrap(),
         upstream.ca_pem().as_bytes().to_vec(),
     );
-    let (broker, key) = configured(TestBroker::with_github(api, Window::D30, 1).await).await;
+    let (broker, key) = configured(TestBroker::with_github(api, 1).await).await;
     approve(&broker, &upstream, "bot", Window::D30).await;
     upstream.script_github_token(Scripted::with_body(422, r#"{"message":"gone"}"#));
     let resp = mint(&broker, &key).await;
@@ -604,7 +604,7 @@ async fn hourly_limit_is_per_agent_across_grants() {
         upstream.origin().parse().unwrap(),
         upstream.ca_pem().as_bytes().to_vec(),
     );
-    let (broker, key) = configured(TestBroker::with_github(api, Window::D30, 2).await).await;
+    let (broker, key) = configured(TestBroker::with_github(api, 2).await).await;
     approve(&broker, &upstream, "bot", Window::D30).await;
     approve_repositories(&broker, &upstream, "bot", Window::D30, &[(1002, REPO_B)]).await;
     upstream.script_github_token(created(&broker, TOKEN));

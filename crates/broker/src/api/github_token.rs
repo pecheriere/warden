@@ -37,11 +37,6 @@ const GITHUB_UNAVAILABLE: &str = "GitHub could not issue a token; try again late
 const REVOKED_DURING: &str = "grant revoked during the call";
 const EXPIRED_DURING: &str = "grant expired during the call";
 
-/// A grant that holds a sensitive permission lasts at most 1h, so one stored with a
-/// longer window is not trusted.
-const SENSITIVE_GRANT_TOO_LONG: &str =
-    "this grant holds a sensitive permission for longer than 1h and cannot mint";
-
 /// `POST /v1/github-token`: mint a token for the repository the body names, under
 /// the agent's grant that covers it. Runs on its own task, so that a disconnecting
 /// agent can neither stop it halfway nor keep it out of the audit log. A body that
@@ -115,10 +110,13 @@ async fn attempt(
         GithubLookup::One(active) => active,
     };
     *seen = Some(active.grant_id.clone());
-    // Creation, approval and renewal never make such a grant; a stored one that is
-    // (a row changed since) is not minted from. The lookup read the set strictly.
-    if active.window_secs > Window::H1.secs() && active.permissions.sensitive().next().is_some() {
-        return Err(refused(StatusCode::FORBIDDEN, SENSITIVE_GRANT_TOO_LONG));
+    if !(Window::MIN.secs()..=Window::MAX.secs()).contains(&active.window_secs)
+        || !active.window_secs.is_multiple_of(60)
+    {
+        return Err(refused(
+            StatusCode::FORBIDDEN,
+            "invalid stored grant duration",
+        ));
     }
     // Read once, before GitHub is asked: an owner's default that cannot be read
     // refuses here, and the check after the mint compares only the grant.
@@ -136,7 +134,7 @@ async fn attempt(
         .github_app()
         .await
         .map_err(RequestError::from)?;
-    let current = key.policy(state.requests.github_token_max());
+    let current = key.policy();
     if current.destination_digest() != grant.digest {
         return Err(refused(StatusCode::CONFLICT, APP_CHANGED));
     }

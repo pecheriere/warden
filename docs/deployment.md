@@ -893,7 +893,7 @@ those items make it exit 7. On an agent machine,
    Each prints what to run on the agent's machine. Then give the agent
    [its instructions](agent-instructions.md).
 
-4. **Make a test request** from the agent machine, approve it on the phone,
+4. **Make a test request** from the agent machine, choose its duration and approve it on the phone,
    and check the audit log:
 
    ```sh

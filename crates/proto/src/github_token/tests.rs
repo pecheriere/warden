@@ -529,12 +529,10 @@ fn sensitive_extras_parse_here_and_are_the_brokers_to_allow() {
 }
 
 #[test]
-fn actions_variables_extra_is_sensitive_and_so_gets_the_short_windows() {
+fn actions_variables_extra_is_sensitive() {
     let access = with_extras("actions_variables:write");
     assert!(access.has_sensitive_extra());
     assert!(!with_extras("checks:read").has_sensitive_extra());
-    assert!(Window::M15.is_github_token_sensitive());
-    assert!(!Window::D30.is_github_token_sensitive());
 }
 
 #[test]
@@ -596,18 +594,6 @@ fn grant_extras_round_trip_and_are_absent_when_none() {
         serde_json::from_value::<GithubTokenGrant>(value).unwrap(),
         grant
     );
-}
-
-#[test]
-fn sensitive_windows_are_the_short_ones_only() {
-    for window in Window::GITHUB_TOKEN_SENSITIVE {
-        assert!(window.is_github_token_sensitive());
-        assert!(!window.is_github_token());
-    }
-    for window in Window::GITHUB_TOKEN {
-        assert!(!window.is_github_token_sensitive());
-    }
-    assert!(!Window::H4.is_github_token_sensitive());
 }
 
 #[test]

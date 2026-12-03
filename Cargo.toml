@@ -39,7 +39,7 @@ hyper-util = { version = "0.1.21", features = ["tokio", "service"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
 async-trait = "0.1.92"
 http = "1.5.0"
-url = { version = "2.5.8", features = ["serde"] }
+url = { version = "2.5.9", features = ["serde"] }
 
 # Storage
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
@@ -50,19 +50,12 @@ webauthn-rs = "=0.5.5"
 # of the OpenSSL it links (webauthn-rs links it).
 openssl-sys = "0.9.117"
 webauthn-authenticator-rs = { version = "=0.5.5", features = ["softpasskey"] }
-# Only what parsing public keys needs (`warden-broker-proto` validates
-# signing keys with it); the broker and CLI add the crypto they use.
-# Never turn on its `std`, `crypto`, `rsa` or `p*` features (nor take a crate
-# that does, as ssh-agent-lib did): those bring rsa 0.9 and crypto-bigint 0.5
-# (RUSTSEC-2023-0071, RUSTSEC-2026-0387). `std` compiles neither, but its weak
-# features (`rsa?/std`, `p256?/std`) keep them in Cargo.lock, where scanners
-# report them. `crates/proto/tests/lockfile.rs` fails if they come back.
-ssh-key ={ version = "0.6.7", default-features = false, features = ["alloc", "ecdsa"] }
-# The SSH wire-format traits `ssh-key` 0.6 implements (`Decode` for `SshSig`):
-# the broker decodes a `Warden-Signature` blob with them. Must stay the
-# version `ssh-key` itself uses, or the traits would not match.
-ssh-encoding = "0.2.0"
-ed25519-dalek = { version = "2.2.0", default-features = false, features = ["pkcs8", "pem", "zeroize"] }
+# Use the SSH key stack that russh already links so all Ed25519 operations
+# share the patched curve25519-dalek dependency.
+ssh-key = { version = "=0.7.0-rc.11", default-features = false, features = ["alloc", "ecdsa"] }
+# The SSH wire-format traits that ssh-key implements (e.g. SshSig decoding).
+ssh-encoding = "0.3.0"
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["pkcs8", "pem", "zeroize"] }
 # SSH relay: server for agents, client to targets. The aws-lc-rs crypto
 # backend (already in the tree through rustls). `rsa` lets the relay verify
 # targets' pinned RSA host keys (public-key operations only: warden holds
@@ -76,9 +69,7 @@ russh = { version = "=0.65.1", default-features = false, features = ["aws-lc-rs"
 # used with a private key. Already in the tree through rustls and russh, at the
 # version Cargo.lock has. The default features add nothing warden uses.
 aws-lc-rs = { version = "1.18.2", default-features = false, features = ["aws-lc-sys"] }
-# Verifies agents' ECDSA P-256 request signatures. 0.14, not the 0.13 behind
-# `ssh-key` 0.6's `p256` feature: 0.13 needs crypto-bigint 0.5, which
-# RUSTSEC-2026-0387 affects and no release fixes. russh already links 0.14.
+# Verifies agents' ECDSA P-256 request signatures. russh uses the same version.
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 sha2 = "0.11.1"
 # Only to compute the id git gives a signed commit in a SHA-1 repository, for

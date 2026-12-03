@@ -7,12 +7,12 @@
 //! does stop that agent's signatures.
 
 use sqlx::Row as _;
-use warden_broker_proto::{AgentName, CommitSigningGrant, GrantAccess, Id, Window};
+use warden_broker_proto::{AgentName, CommitSigningGrant, GrantAccess, Id};
 
 use super::{RequestError, Requests, parse};
 use crate::audit::{AuditEvent, bounded_text};
 use crate::notify::Doorbell;
-use crate::policy::{CommitSigningKey, CommitSigningPolicy, PolicyError, check_separate_from_ca};
+use crate::policy::{CommitSigningPolicy, PolicyError, check_separate_from_ca};
 
 /// Signatures per grant per UTC day, unless the server says otherwise. Far more than
 /// rebases need, and small enough that a looping agent cannot fill the audit log's
@@ -28,22 +28,7 @@ pub struct ActiveCommitSigning {
     pub grant: CommitSigningGrant,
 }
 
-/// Whether a commit signing grant may have `window`, under the server's `max`.
-pub(super) fn check_window(window: Window, max: Window) -> Result<(), String> {
-    if !window.is_commit_signing() {
-        return Err("a commit signing grant lasts 1d, 7d, 30d or 90d".to_owned());
-    }
-    super::check_window(window, max, "commit signing")
-}
-
 impl Requests {
-    /// Allow commit signing grants of up to `max`, instead of the default 30 days.
-    #[must_use]
-    pub const fn with_commit_signing_max(mut self, max: Window) -> Self {
-        self.commit_signing_max = max;
-        self
-    }
-
     /// Allow each commit signing grant `limit` signatures per UTC day, instead of
     /// [`SIGNATURES_PER_DAY`].
     #[must_use]
@@ -141,17 +126,6 @@ impl Requests {
         }
     }
 
-    /// The commit signing policy `key` makes on this server.
-    ///
-    /// # Errors
-    /// [`PolicyError::CommitSigningKey`] if its public half cannot be encoded.
-    pub fn commit_signing_policy_of(
-        &self,
-        key: &CommitSigningKey,
-    ) -> Result<CommitSigningPolicy, PolicyError> {
-        key.policy(self.commit_signing_max)
-    }
-
     /// The commit signing policy as it is now.
     ///
     /// # Errors
@@ -159,7 +133,7 @@ impl Requests {
     /// [`RequestError::Unavailable`] if it cannot be read.
     pub async fn commit_signing_policy(&self) -> Result<CommitSigningPolicy, RequestError> {
         let key = self.backend.commit_signing_key().await?;
-        Ok(key.policy(self.commit_signing_max)?)
+        Ok(key.policy()?)
     }
 
     /// The commit signing policy, if a grant may be approved under it: not if the key
@@ -176,14 +150,8 @@ impl Requests {
         match check_separate_from_ca(self.backend.as_ref(), &key).await {
             Err(PolicyError::CommitSigningKey(reason)) => Err(RequestError::Rejected(reason)),
             Err(e) => Err(e.into()),
-            Ok(()) => Ok(key.policy(self.commit_signing_max)?),
+            Ok(()) => Ok(key.policy()?),
         }
-    }
-
-    /// The longest commit signing grant the server allows.
-    #[must_use]
-    pub const fn commit_signing_max(&self) -> Window {
-        self.commit_signing_max
     }
 
     /// The commit signing grant `agent` may sign with now, if any. Read for every

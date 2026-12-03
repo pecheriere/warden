@@ -482,9 +482,11 @@ async fn publish_refuses_a_tag_on_another_commit() {
 #[tokio::test]
 async fn publish_refuses_a_tag_not_signed_by_the_release_key() {
     let h = harness(Shape::PublishOnly).await;
-    let other =
-        ssh_key::PrivateKey::random(&mut ssh_key::rand_core::OsRng, ssh_key::Algorithm::Ed25519)
-            .unwrap();
+    let other = ssh_key::PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        ssh_key::Algorithm::Ed25519,
+    )
+    .unwrap();
     put_tag(&h);
     let release = approved(&h).await;
     h.annotate(

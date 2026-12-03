@@ -9,7 +9,7 @@
 
 use sha2::{Digest as _, Sha256};
 use warden_broker_proto::release::{self, CommitId, ReleaseSteps, ReleaseTag, RepoName};
-use warden_broker_proto::{Access, AgentName, CreatedResponse, Window};
+use warden_broker_proto::{Access, AgentName, CreatedResponse};
 
 use super::{RequestError, Requests, Scope, limits, release_version};
 use crate::github_release::{GithubError, ReleaseClient};
@@ -104,15 +104,6 @@ impl ReleasePolicy {
     }
 }
 
-/// Whether a release grant may have `window`.
-pub(super) fn check_window(window: Window) -> Result<(), String> {
-    if window.is_release() {
-        Ok(())
-    } else {
-        Err("a release grant lasts 1d".to_owned())
-    }
-}
-
 /// The key and App a release of `repository` needs. A repository with no key, or a
 /// broker with no App, gets the same answer: releases are not configured.
 fn not_configured(e: PolicyError) -> RequestError {
@@ -153,15 +144,13 @@ impl Requests {
         Ok(ReleasePolicy::new(&key, &app, tag))
     }
 
-    /// What a release request is bound to before GitHub is asked: its window, the
+    /// What a release request is bound to before GitHub is asked: the
     /// repository's key, the App, and its dedupe slot and subject.
     ///
     /// # Errors
-    /// [`RequestError::Rejected`] for a window other than 1d, or
-    /// [`release::NOT_CONFIGURED`], or the backend's errors.
+    /// [`RequestError::Rejected`] with [`release::NOT_CONFIGURED`], or backend errors.
     pub(super) async fn release_slot(
         &self,
-        window: Window,
         access: &Access,
         agent: &AgentName,
     ) -> Result<ReleaseSlot, RequestError> {
@@ -173,7 +162,6 @@ impl Requests {
         else {
             return Err(RequestError::Internal("not a release request"));
         };
-        check_window(window).map_err(RequestError::Rejected)?;
         let key = self
             .backend
             .release_signing(repository)

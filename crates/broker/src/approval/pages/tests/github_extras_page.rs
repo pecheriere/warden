@@ -14,13 +14,6 @@ use crate::requests::LinkHosts;
 const READ_AND_WRITE: &str = "actions:read,checks:read,deployments:write,metadata:read";
 const SENSITIVE_REQUEST: &str = "checks:read,metadata:read,secrets:read,workflows:write";
 
-fn offered(html: &str) -> Vec<&str> {
-    ["15m", "30m", "1h", "4h", "1d", "7d", "30d"]
-        .into_iter()
-        .filter(|w| html.contains(&format!(r#"value="{w}""#)))
-        .collect()
-}
-
 #[test]
 fn page_marks_read_and_write_extras_apart() {
     let html = page(&extras_view(READ_AND_WRITE));
@@ -101,23 +94,20 @@ fn every_sensitive_permission_is_marked() {
 }
 
 #[test]
-fn sensitive_request_page_offers_short_windows_only() {
-    let html = page(&extras_view(SENSITIVE_REQUEST));
-    assert_eq!(offered(&html), ["15m", "30m", "1h"], "{html}");
-    // The request asks for 30 minutes, which the page starts on, with nothing to
-    // explain.
-    assert!(
-        html.contains(r#"<input id="window-30m" type="radio" name="window" value="30m" checked>"#),
-        "{html}"
-    );
-    assert!(!html.contains("Asked for"), "{html}");
-}
-
-#[test]
-fn request_without_a_sensitive_extra_offers_long_windows() {
-    let html = page(&extras_view(READ_AND_WRITE));
-    assert_eq!(offered(&html), ["1d", "7d", "30d"], "{html}");
-    assert!(html.contains(r#"value="30d" checked"#), "{html}");
+fn the_same_presets_and_input_are_available_with_sensitive_extras() {
+    for (extras, asked) in [(SENSITIVE_REQUEST, "30m"), (READ_AND_WRITE, "30d")] {
+        let html = page(&extras_view(extras));
+        for preset in ["15m", "1d", "30d"] {
+            assert!(
+                html.contains(&format!(r#"data-window="{preset}""#)),
+                "{html}"
+            );
+        }
+        assert!(
+            html.contains(&format!(r#"id="grant-window" type="text" value="{asked}""#)),
+            "{html}"
+        );
+    }
 }
 
 #[test]

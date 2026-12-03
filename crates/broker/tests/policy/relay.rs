@@ -1,7 +1,7 @@
 //! Relay target items and their onward credentials.
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use serde_json::{Value, json};
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use warden_broker::policy::{PolicyError, RelayCredential, SecretBackend, SshMode, SshTarget};
 use wiremock::MockServer;
@@ -136,7 +136,7 @@ async fn relay_key_and_password_parse() {
     assert!(matches!(&cred, RelayCredential::Password(p) if p.as_str() == " pass phrase "));
 
     // A key is returned in OpenSSH format.
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let (_, cred) = relay_with(&nas_with_key(&key.to_openssh(LineEnding::LF).unwrap()))
         .await
         .unwrap();
@@ -150,7 +150,7 @@ async fn relay_key_and_password_parse() {
 #[tokio::test]
 async fn relay_ed25519_key_accepted() {
     // OpenSSH or PKCS#8, normalised to OpenSSH.
-    let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+    let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
     let pkcs8 = {
         let pair = key.key_data().ed25519().unwrap();
         let signing = ed25519_dalek::SigningKey::from_bytes(&pair.private.to_bytes());

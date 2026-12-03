@@ -332,9 +332,7 @@ fn check_signature(key: &PublicKey, signature: &SshSig, message: &[u8]) -> Resul
 /// a key that is neither Ed25519 nor ECDSA P-256, the only types enrolment
 /// accepts.
 ///
-/// P-256 goes to the `p256` crate rather than `key.verify`, which `ssh-key`
-/// 0.6 only implements with crypto-bigint 0.5 (RUSTSEC-2026-0387). This can
-/// return to `key.verify` with `ssh-key` 0.7.
+/// P-256 uses the protocol’s strict SSH signature decoding below.
 #[must_use]
 pub fn sshsig_verifies(key: &PublicKey, signature: &SshSig, message: &[u8]) -> bool {
     match key.key_data() {
@@ -575,9 +573,9 @@ pub async fn sweep_nonces(pool: &SqlitePool, now: i64) -> Result<u64, sqlx::Erro
 #[cfg(test)]
 mod tests {
     use axum::http::HeaderValue;
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use serde_json::Value;
     use ssh_encoding::Encode as _;
-    use ssh_key::rand_core::OsRng;
     use ssh_key::{Algorithm, Mpint, PrivateKey, PublicKey, SshSig};
 
     use std::time::Duration;
@@ -629,7 +627,7 @@ mod tests {
         for algorithm in [Algorithm::Ed25519, P256] {
             let key = random_key(algorithm);
             let public = key.public_key();
-            let other = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+            let other = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
             let message = b"warden-request-v1\n";
             for hash in [HashAlg::Sha512, HashAlg::Sha256] {
                 let good = sign(&key, NAMESPACE, hash, message);
@@ -686,14 +684,8 @@ mod tests {
     /// The `mpint r`, `mpint s` blob of a signature.
     fn blob(r: &[u8], s: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
-        Mpint::from_positive_bytes(r)
-            .unwrap()
-            .encode(&mut out)
-            .unwrap();
-        Mpint::from_positive_bytes(s)
-            .unwrap()
-            .encode(&mut out)
-            .unwrap();
+        Mpint::from_positive_bytes(r).encode(&mut out).unwrap();
+        Mpint::from_positive_bytes(s).encode(&mut out).unwrap();
         out
     }
 
@@ -758,7 +750,7 @@ mod tests {
 
     #[test]
     fn signature_header_is_bounded_canonical_base64_of_one_blob() {
-        let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap();
+        let key = PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap();
         let pem = key
             .sign(NAMESPACE, HashAlg::Sha512, b"m")
             .unwrap()

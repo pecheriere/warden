@@ -160,7 +160,7 @@ enabled ones in priority order in `WARDEN_NOTIFY`.
 1. **Request.** The CLI sends
    `{goal, kind, target, principal/secret, requested_duration}`. The server
    validates it against policy (target exists, mode/user/secret allowed,
-   duration ≤ target max) and rejects invalid requests immediately with a
+   duration is 1 minute through 365 days) and rejects invalid requests immediately with a
    clear error.
 2. **Pending.** Stored with a random request id and a single-use approval
    token. One pending request per (agent, target) for SSH and per (agent, secret,
@@ -177,7 +177,8 @@ enabled ones in priority order in `WARDEN_NOTIFY`.
    with a 429, is not stored and does not ring.
 4. **Review.** The approval page (HTTPS on the tailnet name) shows goal, kind,
    target, user/secret, destination rules, requested duration, and a duration
-   picker (15 m / 30 m / 1 h / 4 h, capped by the target's max).
+   picker initialized to that request, with presets for 15 minutes, 1 day and 30 days
+   and an editable duration.
    The Pending page lists every pending request, for a notification that was
    dismissed or missed. Deny works from the list. Approve… there gives the request
    a new approval token, replacing the stored hash so that only one link is valid,
@@ -751,12 +752,12 @@ token can read (read-only). Item conventions (documented in
 [1password-items.md](1password-items.md) and validated with clear errors):
 
 - **SSH target item** (one per host): address (host:port), mode (`cert` |
-  `relay`), allowed users, max window, pinned host key(s); for relay mode the
+  `relay`), allowed users and pinned host key(s); for relay mode the
   onward credential (`private_key` or `password` field on the same item).
 - **API secret item**: the secret field, website field = allowed origin
   (scheme+host+port, exact), allowed header and format (default
   `Authorization: Bearer {{secret}}`), allowed methods, optional path prefix,
-  optional pinned CA, max window.
+  optional pinned CA.
 - **CA item**: the SSH CA private key. Read at each approval, zeroized on drop.
   (CA rotation: [documented](assurance-case.md#the-ssh-ca-key), not automated.)
 

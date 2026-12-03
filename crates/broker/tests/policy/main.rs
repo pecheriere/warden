@@ -1,8 +1,8 @@
 //! Policy from 1Password Connect, against a wiremock Connect server.
 
+use getrandom::{SysRng, rand_core::UnwrapErr};
 use secrecy::SecretString;
 use serde_json::{Value, json};
-use ssh_key::rand_core::OsRng;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
 use url::Url;
 use warden_broker::policy::OnePasswordConnect;
@@ -42,7 +42,7 @@ fn target(name: &str) -> TargetName {
 }
 
 fn host_key_line() -> String {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .unwrap()
         .public_key()
         .to_openssh()
@@ -57,7 +57,7 @@ fn fill(template: &str, placeholder: &str, value: &str) -> Value {
 }
 
 fn ed25519_openssh() -> String {
-    PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+    PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519)
         .unwrap()
         .to_openssh(LineEnding::LF)
         .unwrap()

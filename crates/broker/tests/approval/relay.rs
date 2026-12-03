@@ -266,11 +266,13 @@ async fn active_relay_grant_matches_bound_key_and_target_only() {
     assert_eq!(found.not_after, broker.clock.now() + 900);
 
     // Another key, or the right key on another target, finds nothing.
-    let other =
-        ssh_key::PrivateKey::random(&mut ssh_key::rand_core::OsRng, ssh_key::Algorithm::Ed25519)
-            .unwrap()
-            .public_key()
-            .clone();
+    let other = ssh_key::PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        ssh_key::Algorithm::Ed25519,
+    )
+    .unwrap()
+    .public_key()
+    .clone();
     assert!(
         requests
             .active_relay_grant(&nas, &other)

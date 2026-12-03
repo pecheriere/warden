@@ -237,7 +237,7 @@ mod tests {
     use std::ffi::OsString;
     use std::path::Path;
 
-    use ssh_key::rand_core::OsRng;
+    use getrandom::{SysRng, rand_core::UnwrapErr};
     use ssh_key::{Algorithm, HashAlg, LineEnding, PrivateKey};
 
     use super::{
@@ -317,7 +317,7 @@ mod tests {
     }
 
     fn key() -> PrivateKey {
-        PrivateKey::random(&mut OsRng, Algorithm::Ed25519).unwrap()
+        PrivateKey::random(&mut UnwrapErr(SysRng), Algorithm::Ed25519).unwrap()
     }
 
     fn signature(key: &PrivateKey, namespace: &str, payload: &[u8]) -> String {

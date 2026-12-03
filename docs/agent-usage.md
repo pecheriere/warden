@@ -359,8 +359,10 @@ These rules keep the owner's approval meaningful and the audit trail true.
 - **The narrowest scope.** The least privileged account; for an API, no
   `--methods` (read-only) unless you will change something, and then only
   the methods you will use, under the narrowest `--path`.
-- **The shortest window** of `15m`, `30m`, `1h` and `4h` that covers the
-  work. The owner may approve a shorter one, and the target's policy caps it.
+- **The shortest window** that covers the work. Every grant takes `--for` from
+  `1m` to `365d` in whole minutes, for example `2h30m`. The owner can edit the
+  duration before approving. The approval page starts at what you requested and
+  offers 15 minutes, 1 day and 30 days as shortcuts.
 - **Give the owner the fingerprint** when you can talk to them, so they can
   compare it with the approval page.
 - **Never work around warden.** If access is denied, ask what to change. If
@@ -539,9 +541,8 @@ history and the audit log.
 warden request signing --goal "Sign build-agent's commits on the warden repo"
 ```
 
-This is one of two grants that last long: 30 days by default, with `--for 1d`, `7d`, `30d` or
-`90d` up to what the server allows, because a rebase can need many signatures and none of
-them should need a prompt. Ask once, not per commit. See [Signing commits](#signing-commits).
+The CLI requests 30 days by default. Use `--for` to ask for the duration the work needs. A
+rebase can need many signatures, so ask once for the work. See [Signing commits](#signing-commits).
 
 ### Requesting GitHub tokens
 
@@ -551,9 +552,7 @@ warden request github example-owner/example-repo --goal "Push branches and open 
 
 Name each repository as `owner/name`, one to ten of them. More than one prints a notice that
 the owner approves them together; ask for several only when the task needs them. The owner
-sees the repositories, resolved against GitHub, on the approval page. The other long grant:
-30 days by default, with `--for 1d`, `7d` or `30d` up to what the server allows. Ask once
-per repository, not per push. You do not have to ask ahead: with none for the repository,
+sees the repositories, resolved against GitHub, on the approval page. The CLI requests 30 days by default. Ask once per repository for the duration your work needs. You do not have to ask ahead: with none for the repository,
 the first `git` or `gh` call to GitHub for it asks by itself and waits. The CLI refuses a
 broker that does not support repository-scoped grants (upgrade the broker first), and
 `warden doctor` checks that too. See [GitHub tokens](#github-tokens).
@@ -584,12 +583,11 @@ token only when named (see below).
 **A sensitive extra** (`administration`, `workflows`, `secrets`, `environments`,
 `dependabot_secrets`, `repository_hooks`, `actions_variables` or an `organization_*` permission) lets whoever holds the token change
 what runs with the repository's credentials or keep access after the grant ends.
-Its grant lasts `15m`, `30m` or `1h`: without `--for` the CLI asks for `1h`, and a longer
-`--for` is refused (`a GitHub token grant with a sensitive permission lasts 15m, 30m or 1h`). Make the
-goal say exactly why this permission is needed, for what change, and nothing wider.
+The CLI asks for `15m` by default with a sensitive extra. Say exactly why the permission is
+needed and for which change.
 `warden list` marks these among the extras, `warden status` lists a grant's extras after
 the repositories (`+checks:read`), and the owner sees them in red on the approval page.
-Without extras `--for` is `1d`, `7d` or `30d`, and `30d` when left out.
+Other GitHub requests default to `30d`.
 
 A token can be narrower than its grant. `warden github token --repo owner/name` mints the owner's
 default set, limited to what the grant holds, and `--permissions` gives the token exactly the set
@@ -641,7 +639,8 @@ lowercase hex characters, not a branch name) are checked on your machine first, 
 checks them against GitHub before the owner is asked, so a refusal comes at once and says what is
 wrong: the commit is not on the default branch, the tag already exists on another commit or under
 another key, there is nothing left to do, or `releases are not configured on this broker`.
-The grant lasts one day, is not renewable, and ends sooner when its last step is done. The owner
+The request defaults to one day and accepts `--for`. The grant ends at expiry or when
+its last step is done, whichever comes first. The owner
 sees the steps it covers; the signing key and the GitHub App stay on the broker. When the
 request is approved, the command prints the steps: `approved steps: create the tag, sign the
 manifest warden-1.2.3-SHA256SUMS, publish the release`. A tag that is already in place, on that

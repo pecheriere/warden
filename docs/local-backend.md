@@ -59,21 +59,18 @@ private_key_file = "ssh-ca"
 address = "web-01.example.com"
 mode = "cert"
 users = ["build-agent"]
-max_window = "1h"
 host_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... root@web-01"]
 
 [targets.switch-01]
 address = "switch-01.example.com:2222"
 mode = "relay"
 users = ["admin"]
-max_window = "1h"
 host_keys = ["ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ... root@switch-01"]
 password_file = "switch-01-password"
 
 [api_secrets.home-api]
 website = "https://home.example.com"
 credential_file = "home-api"
-max_window = "30m"
 methods = ["GET", "POST"]
 path_prefix = "/api/"
 
@@ -166,7 +163,7 @@ replaces the file by a rename.
 ### `[targets.<name>]`
 
 The name follows `^[a-z0-9][a-z0-9-]{0,31}$`. Required: `address`, `mode`, `users`,
-`max_window` and `host_keys`, with the meanings in
+and `host_keys`, with the meanings in
 [SSH target](1password-items.md#ssh-target). `users` and `host_keys` are lists.
 
 A relay target names exactly one of `private_key_file` (an unencrypted Ed25519
@@ -182,9 +179,9 @@ other value stops the server from starting, like any other bad setting, and
 
 ### `[api_secrets.<name>]`
 
-The name follows the same pattern. Required: `website`, `credential_file` and
-`max_window`. Optional: `header`, `format`, `methods` (a list), `path_prefix` and
-`ca_pem` and `list` (see above). See [API secret](1password-items.md#api-secret).
+The name follows the same pattern. `website` and `credential_file` are required.
+Optional fields include `header`, `format`, `methods` (a list), `path_prefix`,
+`ca_pem` and `list`. The old `max_window` field is optional compatibility metadata. See [API secret](1password-items.md#api-secret).
 
 An optional setting you leave out takes its default. **One you set blank is
 refused**, unlike a blank field of a 1Password item, so that `path_prefix = ""`

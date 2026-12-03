@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Agents can request any grant duration from 1 minute to 365 days. The approval page starts
+  with the requested duration and lets the owner edit it or pick 15 minutes, 1 day or 30 days
+  before approving. See [upgrading](docs/upgrading.md#grant-durations) for retired limits.
+
+### Security
+
+- Upgrade the URL parser and consolidate the SSH key dependencies on
+  `curve25519-dalek` 5.1.0 to address RUSTSEC-2026-0592 and RUSTSEC-2026-0620.
+- Update `pin-project-lite` to 0.2.19 after the older releases were yanked for soundness fixes.
+
 ## [0.18.1] - 2026-11-20
 
 ### Upgrading

@@ -58,13 +58,12 @@ pub(crate) async fn request_github(
     Ok(())
 }
 
-/// The window of a request that names no `--for`: 30 days, which a sensitive extra
-/// permission does not allow, so 1 hour then.
+/// Ask for a shorter default when the request includes a sensitive extra.
 fn default_window(extras: Option<&PermissionSet>) -> Window {
     if extras.is_some_and(|set| set.sensitive().next().is_some()) {
-        Window::H1
+        Window::M15
     } else {
-        Window::GITHUB_TOKEN_DEFAULT
+        Window::D30
     }
 }
 
@@ -124,16 +123,9 @@ pub(crate) async fn request_github_for_tool(
 }
 
 /// The window of a request made for git or `gh`, given the broker's longest: the
-/// longest GitHub token window up to it, and 30 days from a broker that does not
-/// say, as one older than this setting allows that.
+/// default is 30 days, or the lower maximum advertised by an older broker.
 pub(super) fn tool_window(max: Option<Window>) -> Window {
-    max.map_or(Window::GITHUB_TOKEN_DEFAULT, |max| {
-        Window::GITHUB_TOKEN
-            .into_iter()
-            .filter(|window| *window <= max && *window <= Window::GITHUB_TOKEN_DEFAULT)
-            .max()
-            .unwrap_or(Window::D1)
-    })
+    max.unwrap_or(Window::D30).min(Window::D30)
 }
 
 /// The access of a request made for git or `gh`: the one repository they found,

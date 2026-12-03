@@ -255,23 +255,6 @@ async fn api_approval_rejected_when_policy_changes() {
             .set_api_secret(original.clone(), API_CREDENTIAL);
     }
 
-    // A smaller max window is re-checked at finish too.
-    let begin = broker.begin_approval(&token, Window::H1).await;
-    let (ceremony, credential) = TestBroker::sign(&mut auth, &begin);
-    let mut shrunk = original.clone();
-    shrunk.max_window = Window::M30;
-    broker.backend.set_api_secret(shrunk, API_CREDENTIAL);
-    let finish = broker.finish_approval(&token, &ceremony, &credential).await;
-    assert_eq!(finish.status, StatusCode::CONFLICT, "{}", finish.body);
-    assert!(
-        finish
-            .body
-            .contains("window 1h exceeds max 30m for secret github"),
-        "{}",
-        finish.body
-    );
-    assert_eq!(grant_count(&broker).await, 0);
-
     // A rotated credential is not a destination change.
     broker.backend.set_api_secret(original, API_CREDENTIAL);
     let begin = broker.begin_approval(&token, Window::M15).await;
@@ -328,25 +311,12 @@ async fn api_page_shows_origin_methods_prefix_header_format_and_ca() {
         "{html}"
     );
     assert!(!html.contains(API_CREDENTIAL), "{html}");
-    // Window picker capped at the secret's 1h max, requested 30m preselected.
     assert!(
-        html.contains(r#"name="window" value="30m" checked>"#),
+        html.contains(r#"id="grant-window" type="text" value="30m""#),
         "{html}"
     );
-    assert!(html.contains(r#"name="window" value="1h">"#), "{html}");
-    assert!(!html.contains(r#"value="4h""#), "{html}");
-    // The page binds the policy digest, and begin enforces the max.
     broker.enroll_soft_passkey().await;
-    let begin = broker.begin_approval(&token, Window::H4).await;
-    assert_eq!(begin.status, StatusCode::BAD_REQUEST, "{}", begin.body);
-    assert!(
-        begin
-            .body
-            .contains("window 4h exceeds max 1h for secret github"),
-        "{}",
-        begin.body
-    );
-    let begin = broker.begin_approval(&token, Window::H1).await;
+    let begin = broker.begin_approval(&token, Window::MAX).await;
     assert_eq!(begin.status, StatusCode::OK, "{}", begin.body);
 }
 

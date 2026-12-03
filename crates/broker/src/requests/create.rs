@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sqlx::{Row as _, SqliteConnection};
 use url::Url;
 use warden_broker_proto::{
-    Access, AgentName, CreateRequest, CreatedResponse, GithubTokenAccess, Id, TargetName, Window,
+    Access, AgentName, CreateRequest, CreatedResponse, GithubTokenAccess, Id, TargetName,
     fingerprint,
 };
 
@@ -16,8 +16,8 @@ use super::revocation::commit_with_entries;
 use super::transition::detached;
 use super::{
     PENDING_TTL_SECS, RELAY_NOT_CONFIGURED, ReleaseFacts, RequestError, Requests, Scope,
-    approval_token, begin, check_ed25519, check_window, commit_signing, github_scope, github_token,
-    limits, note_if_not_applied, parse, record, sha256_hex, window_label,
+    approval_token, begin, check_ed25519, github_scope, limits, note_if_not_applied, parse, record,
+    sha256_hex,
 };
 use crate::audit::{AuditEvent, bounded_text};
 use crate::notify::{Doorbell, doorbell};
@@ -156,7 +156,6 @@ impl Requests {
         &self,
         agent: &AgentName,
         github: &GithubTokenAccess,
-        window: Window,
     ) -> Result<Checked, RequestError> {
         github_scope::check_request(github)?;
         // Does not read the key: any enrolled agent can get this far. No App is
@@ -175,13 +174,6 @@ impl Requests {
             }
             other => other?,
         };
-        if let Err(reason) = github_token::check_window_for(window, self.github_token_max, github) {
-            if github.has_sensitive_extra() {
-                self.record_github_token_refusal(agent, None, reason.clone())
-                    .await;
-            }
-            return Err(RequestError::Rejected(reason));
-        }
         Ok(Checked {
             // One pending request per repositories and extra permissions, as approving
             // compares them: the owner's default is not part of it.
@@ -220,8 +212,6 @@ impl Requests {
                         "user {user} not allowed for target {target}"
                     )));
                 }
-                check_window(req.window, policy.max_window, &format!("target {target}"))
-                    .map_err(RequestError::Rejected)?;
                 if policy.mode == SshMode::Relay && self.relay.is_none() {
                     return Err(RequestError::Rejected(format!(
                         "target {target}: {RELAY_NOT_CONFIGURED}"
@@ -242,8 +232,6 @@ impl Requests {
                     .api_secret(secret)
                     .await
                     .map_err(RequestError::from_secret_lookup)?;
-                check_window(req.window, policy.max_window, &format!("secret {secret}"))
-                    .map_err(RequestError::Rejected)?;
                 let scope = policy
                     .scope(methods.as_deref(), path_prefix.as_deref())
                     .map_err(RequestError::Rejected)?;
@@ -264,18 +252,16 @@ impl Requests {
                         warden_broker_proto::commit_signing::NOT_CONFIGURED.to_owned(),
                     ));
                 }
-                commit_signing::check_window(req.window, self.commit_signing_max)
-                    .map_err(RequestError::Rejected)?;
                 (
                     format!("{agent}|commit_signing"),
                     "commit signing".to_owned(),
                 )
             }
             Access::GithubToken(github) => {
-                return self.check_github_token(agent, github, req.window).await;
+                return self.check_github_token(agent, github).await;
             }
             Access::Release { .. } => {
-                let slot = self.release_slot(req.window, &req.access, agent).await?;
+                let slot = self.release_slot(&req.access, agent).await?;
                 // GitHub is asked only for a request that would be stored.
                 let existing = self
                     .release_answered_locally(agent, &slot.dedupe_key)
@@ -336,7 +322,7 @@ impl Requests {
             id: id.clone(),
             agent: agent.clone(),
             fingerprint: fp.clone(),
-            summary: format!("{subject} for {}: {}", window_label(req.window), req.goal),
+            summary: format!("{subject} for {}: {}", req.window, req.goal),
             session: req.session.as_ref().map(ToString::to_string),
         };
         let transition = format!("creation of request {id}");

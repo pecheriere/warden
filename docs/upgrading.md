@@ -26,6 +26,20 @@ Then follow the steps for your setup, which include how to roll back:
 Do not let an automatic updater upgrade warden, because it would migrate the
 database without a backup.
 
+## Grant durations
+
+All grant types now share a 1-minute to 365-day range. Approvers start from the
+requested duration and can change it before using their passkey. Existing pending
+requests and active grants keep their recorded durations. Upgrade the broker
+before using new duration values from the CLI.
+
+Remove `WARDEN_COMMIT_SIGNING_MAX_WINDOW` and `WARDEN_GITHUB_TOKEN_MAX_WINDOW` from
+the server environment. They no longer control approval. The `max_window` field on
+SSH targets and API secrets is optional and is retained in offers for older
+clients. If you remove it from a local policy file, reseal the policy as you would
+after any edit. Anyone who relied on a previous cap now chooses the intended
+duration during approval, including for SSH certificates and sensitive GitHub grants.
+
 ## Fingerprints as words
 
 From 0.10.0, the approval pages and `warden request` write a

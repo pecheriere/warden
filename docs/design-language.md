@@ -99,10 +99,10 @@ WCAG AA contrast in both modes.
   their hyphens, and take at most three lines.
 - **Fingerprint elsewhere** (pending cards, grants, history): the words, then the
   hex. The words wrap only at their hyphens.
-- **Segmented control** for the grant window: real radio inputs in a
-  `<fieldset>` with a legend. The selected segment has a 2 px `--primary`
-  border, which keeps 3:1 against the track and the fill (WCAG 1.4.11) in both
-  modes.
+- **Grant duration** uses a fieldset with a legend, an editable text field
+  initialized to the agent's request and three preset buttons for 15 minutes,
+  1 day and 30 days. The current preset uses `aria-pressed` and a 2 px
+  `--primary` border with 3:1 contrast against its track and fill.
 - **Buttons**: Approve filled `--primary`; Deny and Revoke with a 2 px
   `--deny` outline and `--deny` text; secondary actions with a 2 px `--line`
   outline.
@@ -123,8 +123,8 @@ WCAG AA contrast in both modes.
   scrolls inside the card, with every character escaped; control, direction-changing
   and invisible characters (zero-width, soft hyphen, line and paragraph separators,
   tag characters) other than the line feed and the tab are written out as `\u{..}`.
-  A section cut at 16 KiB says so. A release has one window (1 day), so the page
-  states it once, beside the decision, in words, and offers nothing to choose. On the
+  A section cut at 16 KiB says so. The release steps note that the grant can
+  end early when its last step is done. On the
   grants page a release card lists its steps as "used" or "not yet": a step is used
   once warden has started it, even if it then failed, and the card points to the
   audit log for the result of each.
@@ -151,7 +151,7 @@ it is decoration, and never animates in a way that delays the decision
 | Under 600 px wide (phones, a folded foldable in portrait) | One column. The decision panel (grant window, Approve, Deny) is pinned to the bottom, so it is always reachable; the details scroll above it. |
 | 600 px wide and up (an unfolded foldable, tablets, desktop, a folded foldable in landscape) | Two columns: details on the left; fingerprint and decision panel on the right. The 64 px gap between them falls on the hinge of an unfolded foldable. |
 | 1000 px wide and up | Approve and Deny side by side. |
-| Up to 700 px tall | Compact spacing and type, so the fingerprint and the decision fit without scrolling. |
+| Up to 700 px tall | Compact spacing and type. On short two-column screens, Approve and Deny sit side by side. |
 
 The page uses `viewport-fit=cover` and pads with `env(safe-area-inset-*)`.
 Agent-controlled text (goals, agent names, session labels) wraps and stays in `<bdi>`; it

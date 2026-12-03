@@ -196,9 +196,11 @@ async fn refuses_tag_on_other_commit() {
 #[tokio::test]
 async fn refuses_tag_signed_by_other_key() {
     let h = harness(Shape::Everything).await;
-    let other =
-        ssh_key::PrivateKey::random(&mut ssh_key::rand_core::OsRng, ssh_key::Algorithm::Ed25519)
-            .unwrap();
+    let other = ssh_key::PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        ssh_key::Algorithm::Ed25519,
+    )
+    .unwrap();
     for (key, namespace) in [(&other, "git"), (&h.key, "file")] {
         let tag = if namespace == "git" {
             "v1.2.3"
@@ -460,20 +462,4 @@ async fn agent_over_its_limit_makes_no_github_call() {
         "{result:?}"
     );
     assert_eq!(github.record().len(), asked);
-}
-
-#[tokio::test]
-async fn refuses_window_other_than_one_day() {
-    let h = harness(Shape::Everything).await;
-    for window in [Window::H4, Window::D7, Window::D30] {
-        let message = rejected(
-            h.broker
-                .state()
-                .requests
-                .create(&agent(), request(REPO, TAG, HEAD, window))
-                .await,
-        );
-        assert_eq!(message, "a release grant lasts 1d");
-    }
-    assert_eq!(count(&h, "requests").await, 0);
 }
