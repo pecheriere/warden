@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-03
+
+### Upgrading
+
+- No new database migration or passkey re-enrollment.
+- Upgrade the broker before requesting new grant durations from the CLI. Review
+  retired duration limits in [Upgrading](docs/upgrading.md#grant-durations).
+
 ### Changed
 
 - Agents can request any grant duration from 1 minute to 365 days. The approval page starts
