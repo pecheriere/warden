@@ -6,13 +6,22 @@ README explains what warden is; `docs/design.md` and
 the threat model before touching anything that handles secrets, grants or
 approval.
 
+## Tracking work: beads
+
+Work in this repository is tracked with [beads](https://github.com/gastownhall/beads) (`bd`), prefix `warden-`, not GitHub issues. Pull requests name the bead they deliver, and the issue if one exists. GitHub issues stay open for reports from outside: the owner's agents triage each into a bead, and the bead's description links the issue.
+
+- `bd prime` loads the workflow; `bd ready` lists work with no blockers.
+- Create a bead before starting work, claim it (`bd update <id> --claim`) and close it when the change merges.
+- No markdown TODO lists: tasks are beads.
+
+The database runs as a local Dolt server that `bd` starts on demand. Its data lives in `.beads/` in the main checkout and is never committed: worktrees use the main checkout's database.
+
 ## Ground rules
 
-- **Do it right the first time.** No shortcuts, no "fix it later", no
-  `TODO` comments: do the work now or open an issue.
-- **Security is not optional.** Validation, error handling and fail-closed
-  behaviour ship with the change, never after it. When state is unreadable
-  or ambiguous, refuse and audit; never allow.
+- **No deferred work.** Do not leave `TODO` comments: do the work now or
+  track it as a bead.
+- **Fail closed.** Validation and error handling ship with the change. When
+  state is unreadable or ambiguous, refuse and audit; never allow.
 - **Secrets never leak.** Never log, print, format into errors or store a
   secret in clear. Keep secrets in `secrecy`/`zeroize` types, and redact
   anything an upstream might echo back (see `proxy/redact.rs`).
@@ -195,7 +204,8 @@ crate from `fuzz/`, which `--workspace` does not reach.
 
 ## Changes and pull requests
 
-- One branch and one pull request per issue. `main` is protected: squash
+- One branch and one pull request per bead, and the pull request names the
+  bead it delivers (and the issue, if one exists). `main` is protected: squash
   merges only, and commits must be signed.
 - Fill in `.github/pull_request_template.md`.
 - Every user-visible change gets a line under `## [Unreleased]` in
@@ -252,7 +262,7 @@ advisory with no fixed release yet fails no check.
    binaries start after v0.8.1 stay as they are. A minor release also reviews
    `docs/security-assessment.md` and updates its date.
 2. After it merges, the agent asks for the release grant:
-   `warden request release pecheriere/warden vx.y.z --commit <sha> --goal "Release x.y.z: ..."`,
+   `warden request release pecheriere/warden vx.y.z --commit <sha> --goal "[release x.y.z] Release x.y.z: ..."`,
    with the merge commit on `main`. The owner approves it on the phone, which is the yes
    for that version and commit. The agent then runs
    `warden release tag pecheriere/warden vx.y.z`, and the broker creates the signed
