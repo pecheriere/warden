@@ -8,20 +8,31 @@ approval.
 
 ## Tracking work: beads
 
-Work in this repository is tracked with [beads](https://github.com/gastownhall/beads) (`bd`), prefix `warden-`, not GitHub issues. Pull requests name the bead they deliver, and the issue if one exists. GitHub issues stay open for reports from outside: the owner's agents triage each into a bead, and the bead's description links the issue.
+This section is for the maintainer and the maintainer's agents. An outside
+contributor works from a GitHub issue, as `CONTRIBUTING.md` says, and needs no
+beads.
+
+The maintainer's work is tracked with
+[beads](https://github.com/gastownhall/beads) (`bd`), prefix `warden-`, not
+GitHub issues. GitHub issues stay open for reports from outside: each is
+triaged into a bead whose description links the issue.
 
 - `bd prime` loads the workflow; `bd ready` lists work with no blockers.
-- Create a bead before starting work, claim it (`bd update <id> --claim`) and close it when the change merges.
+- Create a bead before starting work, claim it (`bd update <id> --claim`) and
+  close it when the change merges.
 - No markdown TODO lists: tasks are beads.
 
-The database runs as a local Dolt server that `bd` starts on demand. Its data lives in `.beads/` in the main checkout and is never committed: worktrees use the main checkout's database.
+The database runs as a local Dolt server that `bd` starts on demand. Its data
+lives in `.beads/` in the main checkout and is never committed: worktrees use
+the main checkout's database.
 
 ## Ground rules
 
-- **No deferred work.** Do not leave `TODO` comments: do the work now or
-  track it as a bead.
-- **Fail closed.** Validation and error handling ship with the change. When
-  state is unreadable or ambiguous, refuse and audit; never allow.
+- **No `TODO` comments.** Do the work now, or track it as a bead (an outside
+  contributor: open an issue).
+- **Fail closed.** Validation, error handling and the fail-closed path ship
+  with the change. When state is unreadable or ambiguous, refuse and audit;
+  never allow.
 - **Secrets never leak.** Never log, print, format into errors or store a
   secret in clear. Keep secrets in `secrecy`/`zeroize` types, and redact
   anything an upstream might echo back (see `proxy/redact.rs`).
@@ -204,9 +215,10 @@ crate from `fuzz/`, which `--workspace` does not reach.
 
 ## Changes and pull requests
 
-- One branch and one pull request per bead, and the pull request names the
-  bead it delivers (and the issue, if one exists). `main` is protected: squash
-  merges only, and commits must be signed.
+- One branch and one pull request per bead, or per issue for an outside
+  contributor. The pull request names the bead it delivers and links the issue
+  if there is one. `main` is protected: squash merges only, and commits must be
+  signed.
 - Fill in `.github/pull_request_template.md`.
 - Every user-visible change gets a line under `## [Unreleased]` in
   `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)).
