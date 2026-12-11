@@ -331,12 +331,13 @@ refused with `401`.
 macOS (Apple silicon) or Linux. Releases after v0.8.1 also attach attested binaries,
 and those after v0.9.0 `.deb` and `.rpm` packages:
 [Agent usage](agent-usage.md#one-time-setup) has the commands to download and
-verify one. On another platform, build it with Rust 1.99 or later. For an older
-release, which has no binaries, use its tag in the same command:
+verify one. On another platform, build the CLI from source with Rust 1.99 or later:
 
 ```sh
-cargo install --locked --git https://github.com/pecheriere/warden --tag v0.19.0 warden-broker-cli
+cargo install --locked --git https://github.com/pecheriere/warden --tag v0.20.0 warden-broker-cli
 ```
+
+For an older release without binaries, substitute that release's tag.
 
 | Command | What it does |
 |---------|--------------|

@@ -58,7 +58,7 @@ Each warden server has one owner and can serve many agents. The owner approves
 individual requests and can set [automatic approval rules for routine GitHub
 requests](docs/github-app.md#automatic-approvals).
 
-**Status: early.** The current release is **0.19.0**. warden has a single
+**Status: early.** The current release is **0.20.0**. warden has a single
 maintainer and has not had an independent security review. Before 1.0,
 expect this to change:
 
@@ -238,7 +238,7 @@ it; follow it for a real setup.
    published ports, Connect on its own network. Verify the image first:
 
    ```sh
-   gh attestation verify oci://ghcr.io/pecheriere/warden:0.19.0 --owner pecheriere
+   gh attestation verify oci://ghcr.io/pecheriere/warden:0.20.0 --owner pecheriere
    ```
 
    [The Compose file](docs/deployment.md#5-run-warden),
