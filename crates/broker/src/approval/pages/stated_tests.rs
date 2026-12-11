@@ -101,6 +101,7 @@ fn pages(link: &str, hosts: &LinkHosts) -> Vec<(&'static str, String)> {
         not_before: NOW - 60,
         not_after: NOW + 1800,
         release: None,
+        automatic_rule: None,
     };
     let past = HistoryEntry {
         id: id(),
@@ -110,6 +111,7 @@ fn pages(link: &str, hosts: &LinkHosts) -> Vec<(&'static str, String)> {
         status: "approved".to_owned(),
         created_at: NOW - 600,
         granted_secs: Some(900),
+        details: crate::requests::history::Details::default(),
     };
     vec![
         ("approve", approve(&view, hosts, NOW).into_string()),

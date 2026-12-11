@@ -1,0 +1,320 @@
+//! Bounded, indexed request history on the owner's listener.
+
+use serde::Deserialize;
+use sqlx::{Row as _, SqliteConnection};
+use url::form_urlencoded::Serializer;
+use warden_broker_proto::release::RepoName;
+use warden_broker_proto::{AgentName, CreateRequest, Id, fingerprint};
+
+use super::revocation::commit_with_entries;
+use super::{HistoryEntry, RequestError, Requests, begin, limits, parse};
+use crate::audit::AuditEvent;
+
+pub(crate) const OUTCOMES: [(&str, &str); 12] = [
+    ("", "Any outcome"),
+    ("automatic", "Automatically approved"),
+    ("reused", "Reused grant"),
+    ("approved", "Approved"),
+    ("refused", "Refused by policy"),
+    ("pending", "Pending"),
+    ("denied", "Denied by owner"),
+    ("cancelled", "Cancelled"),
+    ("expired", "Expired"),
+    ("revoked", "Revoked"),
+    ("error", "Failed"),
+    ("limited", "Rate limited"),
+];
+
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Filter {
+    pub agent: String,
+    pub repository: String,
+    pub outcome: String,
+    pub rule: Option<Id>,
+    pub request: Option<Id>,
+    pub before: Option<Id>,
+    pub before_limit: Option<i64>,
+}
+
+impl Filter {
+    pub(crate) fn older(&self, before: Option<&Id>, before_limit: Option<i64>) -> String {
+        let mut query = Serializer::new(String::from("/history?"));
+        query
+            .append_pair("agent", &self.agent)
+            .append_pair("repository", &self.repository)
+            .append_pair("outcome", &self.outcome);
+        if let Some(rule) = &self.rule {
+            query.append_pair("rule", rule.as_str());
+        }
+        if let Some(request) = &self.request {
+            query.append_pair("request", request.as_str());
+        }
+        if let Some(id) = before {
+            query.append_pair("before", id.as_str());
+        }
+        if let Some(id) = before_limit {
+            query.append_pair("before_limit", &id.to_string());
+        }
+        query.finish()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Details {
+    pub automatic: Option<AutomaticDecision>,
+    pub grant: Option<Id>,
+    pub grant_request: Option<Id>,
+    pub refused: Option<String>,
+    pub decided_at: Option<i64>,
+    pub permissions: Option<String>,
+    pub grant_expires: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub revoked_by: Option<String>,
+    pub grant_expired: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct AutomaticDecision {
+    pub rule: Id,
+    pub revision: i64,
+    pub reused: bool,
+}
+
+pub(crate) struct Limited {
+    pub id: i64,
+    pub agent: AgentName,
+    pub created_at: i64,
+    pub pending: i64,
+    pub rate: i64,
+}
+
+const SELECT_HISTORY: &str = "
+    SELECT r.id, r.agent, r.fingerprint, r.body, r.created_at, r.decided_at,
+           CASE WHEN f.request_id IS NOT NULL THEN 'refused'
+                WHEN g.id IS NOT NULL AND g.revoked_at IS NOT NULL THEN 'revoked'
+                ELSE r.status END AS outcome,
+           d.rule_id, d.revision, d.reused, f.reason, g.id AS grant_id, g.request_id AS grant_request, g.window_secs,
+           g.not_after, g.revoked_at, g.revoked_by,
+           json_extract(g.view, '$.access.permissions') AS permissions
+    FROM requests r
+    LEFT JOIN automatic_decisions d ON d.request_id = r.id
+    LEFT JOIN grants g ON g.agent = r.agent AND
+        (g.id = d.grant_id OR (d.grant_id IS NULL AND g.request_id = r.id))
+    LEFT JOIN github_request_refusals f ON f.request_id = r.id
+    WHERE (?1 IS NULL OR r.agent = ?1)
+      AND (?2 IS NULL OR r.id IN (SELECT request_id FROM history_repositories WHERE repository = ?2))
+      AND (?3 IS NULL OR d.rule_id = ?3)
+      AND (?4 IS NULL OR (r.created_at, r.id) < (?4, ?5))
+      AND CASE ?6
+        WHEN '' THEN 1
+        WHEN 'automatic' THEN d.rule_id IS NOT NULL AND NOT d.reused
+        WHEN 'reused' THEN d.reused
+        WHEN 'expired' THEN r.status = 'expired' OR (g.revoked_at IS NULL AND g.not_after <= ?7)
+        WHEN 'approved' THEN r.status IN ('approved', 'revoked') AND g.id IS NOT NULL
+        ELSE outcome = ?6 END
+      AND (?9 IS NULL OR r.id = ?9)
+    ORDER BY r.created_at DESC, r.id DESC LIMIT ?8";
+
+impl Requests {
+    /// Most recent stored requests, newest first.
+    /// # Errors
+    /// Unreadable stored rows or database failures.
+    pub async fn history(&self, limit: u32) -> Result<Vec<HistoryEntry>, RequestError> {
+        self.filtered_history(&Filter::default(), limit).await
+    }
+
+    pub(crate) async fn filtered_history(
+        &self,
+        filter: &Filter,
+        limit: u32,
+    ) -> Result<Vec<HistoryEntry>, RequestError> {
+        let before = if let Some(id) = &filter.before {
+            Some(
+                sqlx::query_scalar::<_, i64>("SELECT created_at FROM requests WHERE id = ?")
+                    .bind(id.as_str())
+                    .fetch_optional(&self.pool)
+                    .await?
+                    .ok_or(RequestError::NotFound)?,
+            )
+        } else {
+            None
+        };
+        let agent = parse_filter::<AgentName>(&filter.agent)?;
+        let repo = parse_filter::<RepoName>(&filter.repository)?;
+        if !OUTCOMES.iter().any(|(value, _)| *value == filter.outcome) {
+            return Err(RequestError::Rejected("unknown history outcome".to_owned()));
+        }
+        let now = self.clock.now();
+        sqlx::query(SELECT_HISTORY)
+            .bind(agent.as_ref().map(AgentName::as_str))
+            .bind(repo.as_ref().map(RepoName::as_str))
+            .bind(filter.rule.as_ref().map(Id::as_str))
+            .bind(before)
+            .bind(filter.before.as_ref().map(Id::as_str))
+            .bind(&filter.outcome)
+            .bind(now)
+            .bind(limit)
+            .bind(filter.request.as_ref().map(Id::as_str))
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(|row| read_entry(row, now))
+            .collect()
+    }
+
+    pub(crate) async fn limited_history(
+        &self,
+        filter: &Filter,
+        limit: u32,
+    ) -> Result<Vec<Limited>, RequestError> {
+        let agent = parse_filter::<AgentName>(&filter.agent)?;
+        sqlx::query(
+            "SELECT id, agent, created_at, pending, rate FROM request_limit_history
+             WHERE (?1 IS NULL OR agent = ?1)
+               AND (?2 IS NULL OR (created_at, id) <
+                 ((SELECT created_at FROM request_limit_history WHERE id = ?2), ?2))
+             ORDER BY created_at DESC, id DESC LIMIT ?3",
+        )
+        .bind(agent.as_ref().map(AgentName::as_str))
+        .bind(filter.before_limit)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(Limited {
+                id: row.try_get("id")?,
+                agent: parse(row, "agent")?,
+                created_at: row.try_get("created_at")?,
+                pending: row.try_get("pending")?,
+                rate: row.try_get("rate")?,
+            })
+        })
+        .collect()
+    }
+
+    pub(super) async fn remember_github_refusal(
+        &self,
+        agent: &AgentName,
+        request: &CreateRequest,
+        slot: &str,
+        reason: &str,
+    ) -> Result<(), RequestError> {
+        let mut tx = begin(&self.pool).await?;
+        let now = self.clock.now();
+        limits::check_new(&mut tx, &self.limits, agent, now).await?;
+        if let Some(id) = save_refusal(&mut tx, agent, request, slot, reason, now).await? {
+            let event = AuditEvent::GithubTokenRefused {
+                agent: agent.clone(),
+                grant_id: None,
+                request_id: Some(id),
+                reason: reason.to_owned(),
+            };
+            commit_with_entries(tx, vec![event], now).await?;
+            self.settle_entries().await;
+        }
+        Ok(())
+    }
+}
+
+fn parse_filter<T>(raw: &str) -> Result<Option<T>, RequestError>
+where
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    if raw.trim().is_empty() {
+        Ok(None)
+    } else {
+        raw.trim()
+            .parse()
+            .map(Some)
+            .map_err(|e: T::Err| RequestError::Rejected(e.to_string()))
+    }
+}
+
+fn read_entry(row: &sqlx::sqlite::SqliteRow, now: i64) -> Result<HistoryEntry, RequestError> {
+    let automatic = row
+        .try_get::<Option<String>, _>("rule_id")?
+        .map(|_| -> Result<_, RequestError> {
+            Ok(AutomaticDecision {
+                rule: parse(row, "rule_id")?,
+                revision: row.try_get("revision")?,
+                reused: row.try_get("reused")?,
+            })
+        })
+        .transpose()?;
+    let body: String = row.try_get("body")?;
+    let grant_expires: Option<i64> = row.try_get("not_after")?;
+    let revoked_at: Option<i64> = row.try_get("revoked_at")?;
+    let grant = row
+        .try_get::<Option<String>, _>("grant_id")?
+        .map(|_| parse(row, "grant_id"))
+        .transpose()?;
+    let grant_request = row
+        .try_get::<Option<String>, _>("grant_request")?
+        .map(|_| parse(row, "grant_request"))
+        .transpose()?;
+    Ok(HistoryEntry {
+        id: parse(row, "id")?,
+        agent: parse(row, "agent")?,
+        fingerprint: parse(row, "fingerprint")?,
+        request: serde_json::from_str(&body)?,
+        status: row.try_get("outcome")?,
+        created_at: row.try_get("created_at")?,
+        granted_secs: row.try_get("window_secs")?,
+        details: Details {
+            automatic,
+            grant,
+            grant_request,
+            revoked_at,
+            grant_expires,
+            refused: row.try_get("reason")?,
+            decided_at: row.try_get("decided_at")?,
+            permissions: row.try_get("permissions")?,
+            revoked_by: row.try_get("revoked_by")?,
+            grant_expired: revoked_at.is_none() && grant_expires.is_some_and(|end| end <= now),
+        },
+    })
+}
+
+async fn save_refusal(
+    conn: &mut SqliteConnection,
+    agent: &AgentName,
+    request: &CreateRequest,
+    slot: &str,
+    reason: &str,
+    now: i64,
+) -> Result<Option<Id>, RequestError> {
+    let id = Id::random();
+    let mut safe = request.clone();
+    safe.link = None;
+    let fp = fingerprint(agent, request);
+    let stored = sqlx::query(
+        "INSERT INTO requests (id, agent, fingerprint, dedupe_key, body, approval_token_hash,
+                               status, created_at, expires_at, decided_at)
+         SELECT ?, ?, ?, ?, ?, ?, 'error', ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM agents WHERE name = ? AND revoked_at IS NULL)",
+    )
+    .bind(id.as_str())
+    .bind(agent.as_str())
+    .bind(fp.as_str())
+    .bind(slot)
+    .bind(serde_json::to_string(&safe)?)
+    .bind(format!("refused:{}", id.as_str()))
+    .bind(now)
+    .bind(now)
+    .bind(now)
+    .bind(agent.as_str())
+    .execute(&mut *conn)
+    .await?;
+    if stored.rows_affected() == 0 {
+        return Ok(None);
+    }
+    sqlx::query("INSERT INTO github_request_refusals (request_id, reason) VALUES (?, ?)")
+        .bind(id.as_str())
+        .bind(reason)
+        .execute(&mut *conn)
+        .await?;
+    Ok(Some(id))
+}

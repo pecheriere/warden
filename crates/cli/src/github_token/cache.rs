@@ -368,13 +368,40 @@ pub(super) fn cache_path() -> Result<PathBuf> {
     Ok(agent::state_dir()?.join(CACHE_FILE))
 }
 
+/// Serialize a cache read/mint/write with removal on a stable inode. The
+/// cache itself is atomically replaced, so locking that file would race.
+pub(super) fn lock(path: &Path) -> Result<fs::File> {
+    use rustix::fs::{Mode, OFlags};
+    let flags =
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = fs::File::from(
+        rustix::fs::open(path.with_extension("lock"), flags, Mode::RUSR | Mode::WUSR)
+            .context("cannot open the GitHub token cache lock")?,
+    );
+    let meta = file
+        .metadata()
+        .context("cannot inspect the GitHub token cache lock")?;
+    anyhow::ensure!(
+        meta.is_file()
+            && meta.uid() == rustix::process::getuid().as_raw()
+            && meta.nlink() == 1
+            && meta.mode() & 0o7777 == 0o600,
+        "the GitHub token cache lock must be a private file owned by this user"
+    );
+    file.lock().context("cannot lock the GitHub token cache")?;
+    Ok(file)
+}
+
 /// Delete the cached tokens minted under `grant`, as when the grant is revoked from
 /// here. Returns whether there were any.
 ///
 /// # Errors
 /// If the state directory is unusable or the file cannot be rewritten or removed.
-pub fn discard(grant: &Id) -> Result<bool> {
-    rewrite_without(|cache| cache.discard(grant))
+pub async fn discard(grant: &Id) -> Result<bool> {
+    let path = cache_path()?;
+    let grant = grant.clone();
+    tokio::task::spawn_blocking(move || rewrite_without(&path, |cache| cache.discard(&grant)))
+        .await?
 }
 
 /// Delete the cached tokens of `repositories`, whatever grant they were minted
@@ -384,24 +411,32 @@ pub fn discard(grant: &Id) -> Result<bool> {
 ///
 /// # Errors
 /// If the state directory is unusable or the file cannot be rewritten or removed.
-pub fn discard_repositories(repositories: &[RepoName]) -> Result<bool> {
-    rewrite_without(|cache| cache.discard_repositories(repositories))
+pub async fn discard_repositories(repositories: &[RepoName]) -> Result<bool> {
+    let path = cache_path()?;
+    let repositories = repositories.to_vec();
+    tokio::task::spawn_blocking(move || {
+        rewrite_without(&path, |cache| cache.discard_repositories(&repositories))
+    })
+    .await?
 }
 
 /// Load the cache, forget entries with `forget`, and write back what is left, or
 /// remove the file when nothing is. Returns whether `forget` dropped any.
-fn rewrite_without(forget: impl FnOnce(&mut Cache) -> bool) -> Result<bool> {
-    let path = cache_path()?;
-    let Some(mut cache) = Cache::load(&path) else {
+pub(super) fn rewrite_without(
+    path: &Path,
+    forget: impl FnOnce(&mut Cache) -> bool,
+) -> Result<bool> {
+    let _lock = lock(path)?;
+    let Some(mut cache) = Cache::load(path) else {
         return Ok(false);
     };
     if !forget(&mut cache) {
         return Ok(false);
     }
     if cache.entries.is_empty() {
-        fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
+        fs::remove_file(path).with_context(|| format!("cannot remove {}", path.display()))?;
     } else {
-        cache.write(&path)?;
+        cache.write(path)?;
     }
     Ok(true)
 }

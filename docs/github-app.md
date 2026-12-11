@@ -70,6 +70,34 @@ set it up.
 The audit log records each token minted (grant, agent, installation, repository and its id,
 the permissions GitHub granted, expiry) and each refusal, never the token. See [the threat model](threat-model.md#github-tokens).
 
+## Automatic approvals
+
+Open **Automatic approvals** in the owner’s approval UI. Choose a key-signed
+agent and one or more named repositories, review the effective GitHub
+permissions, then enable the rules with a passkey. On an eligible pending
+request, **Approve and set up automatic approval** reviews both decisions
+together. Fresh installations and upgrades start with no rules.
+
+Each rule matches one agent key, repository name and ID, App installation,
+and exact permission set. It supports routine contents, pull request and
+issue permissions, metadata read, and selected CI permissions (`checks:read`
+and `actions:read`). All extras must still be allowed in the GitHub App policy.
+Each automatic request names one repository. Releases and permissions such
+as `actions:write` and `workflows:write` require individual approval.
+
+A rule can remain enabled until paused or have an end date. Each fresh grant
+is limited by the request, the rule’s maximum grant duration (15 minutes by
+default, up to one hour), and the remaining time on the rule. An equivalent
+live grant can be reused without extending it. An agent can revoke and ask
+again while the rule is enabled. **Pause rule and revoke** ends the rule’s
+live grants and routes future requests to the phone. A token already issued
+can still last up to an hour from minting.
+
+**History** shows the goal and access requested, the approved duration,
+which rule version approved it, and whether the grant expired or was revoked.
+It also shows owner decisions and recorded policy refusals. Filter by agent,
+repository, or outcome, or open History for a rule directly from settings.
+
 ## Permissions
 
 A grant holds a set of permissions, fixed when the request is made. Each is `name:level`,

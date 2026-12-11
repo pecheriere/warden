@@ -9,8 +9,8 @@ use warden_broker_proto::{
 use super::revocation::commit_with_entries;
 use super::transition::detached;
 use super::{
-    ActiveGrant, AuditOutcome, GrantEnd, HistoryEntry, RelayGrantRecord, ReleaseProgress,
-    RequestError, Requests, begin, parse,
+    ActiveGrant, AuditOutcome, GrantEnd, RelayGrantRecord, ReleaseProgress, RequestError, Requests,
+    begin, parse,
 };
 use crate::agents::{self, AgentError};
 use crate::audit::AuditEvent;
@@ -90,10 +90,11 @@ impl Requests {
         let now = self.clock.now();
         let mut tx = begin(&self.pool).await?;
         let Some(row) = sqlx::query(
-            "UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL \
+            "UPDATE grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL \
              RETURNING request_id",
         )
         .bind(now)
+        .bind(by)
         .bind(grant_id.as_str())
         .fetch_optional(&mut *tx)
         .await?
@@ -155,46 +156,17 @@ impl Requests {
         .await
     }
 
-    /// The most recent `limit` requests, newest first, for the owner's
-    /// read-only history.
-    ///
-    /// # Errors
-    /// Storage failures or unreadable stored rows.
-    pub async fn history(&self, limit: u32) -> Result<Vec<HistoryEntry>, RequestError> {
-        let rows = sqlx::query(
-            "SELECT r.id, r.agent, r.fingerprint, r.body, r.status, r.created_at, g.window_secs \
-             FROM requests r LEFT JOIN grants g ON g.request_id = r.id \
-             ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?",
-        )
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await?;
-        rows.iter()
-            .map(|row| {
-                let body: String = row.try_get("body")?;
-                Ok(HistoryEntry {
-                    id: parse(row, "id")?,
-                    agent: parse(row, "agent")?,
-                    fingerprint: parse(row, "fingerprint")?,
-                    request: serde_json::from_str(&body)?,
-                    status: row.try_get("status")?,
-                    created_at: row.try_get("created_at")?,
-                    granted_secs: row.try_get("window_secs")?,
-                })
-            })
-            .collect()
-    }
-
     /// Grants that are neither revoked nor expired, soonest expiry first.
     ///
     /// # Errors
     /// Storage failures or unreadable stored rows.
     pub async fn active_grants(&self) -> Result<Vec<ActiveGrant>, RequestError> {
         let rows = sqlx::query(
-            "SELECT g.id, g.agent, g.not_before, g.not_after, g.view, r.body, r.fingerprint, \
+            "SELECT g.id, g.agent, g.not_before, g.not_after, g.view, r.body, r.fingerprint, d.rule_id, \
              s.tag_claimed_at, s.manifest_claimed_at, s.publish_claimed_at \
              FROM grants g JOIN requests r ON r.id = g.request_id \
              LEFT JOIN release_steps s ON s.grant_id = g.id \
+             LEFT JOIN automatic_decisions d ON d.grant_id = g.id AND d.reused = 0 \
              WHERE g.revoked_at IS NULL AND g.not_after > ? ORDER BY g.not_after, g.id",
         )
         .bind(self.clock.now())
@@ -216,6 +188,10 @@ impl Requests {
                     access: view.access,
                     not_before: row.try_get("not_before")?,
                     not_after: row.try_get("not_after")?,
+                    automatic_rule: row
+                        .try_get::<Option<String>, _>("rule_id")?
+                        .map(|_| parse(row, "rule_id"))
+                        .transpose()?,
                 })
             })
             .collect()
@@ -385,7 +361,7 @@ pub async fn revoke_agent(
     .map(|row| parse(row, "id"))
     .collect::<Result<Vec<Id>, _>>()?;
     let grants = sqlx::query(
-        "UPDATE grants SET revoked_at = ?1 \
+        "UPDATE grants SET revoked_at = ?1, revoked_by = 'agent revoked' \
          WHERE agent = ?2 AND revoked_at IS NULL AND not_after > ?1 \
          RETURNING id, request_id",
     )

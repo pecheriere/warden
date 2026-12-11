@@ -78,6 +78,9 @@ pub fn approve(view: &PendingView, hosts: &LinkHosts, now: i64) -> Markup {
                         }
                         button.btn.deny #deny type="button" { "Deny" }
                     }
+                    @if not_approvable.is_none() && crate::approval::automatic::rule_offered(view) {
+                        button.btn.ghost #set-up-rule type="button" { "Approve and set up automatic approval" }
+                    }
                     p.result #result role="status" {}
                 }
             }

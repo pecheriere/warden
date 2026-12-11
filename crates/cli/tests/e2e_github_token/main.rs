@@ -268,6 +268,41 @@ async fn get_grant(s: &Setup) -> Output {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn revoke_reaches_the_broker_when_local_git_cache_is_unusable_warden_uyy() {
+    let s = setup().await;
+    get_grant(&s).await;
+    let agent = AGENT.parse().unwrap();
+    let grant = s
+        .broker
+        .state()
+        .requests
+        .grants_for(&agent)
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let cache_lock = s.machine.cache().with_extension("lock");
+    fs::remove_file(&cache_lock).unwrap();
+    fs::create_dir(cache_lock).unwrap();
+    let revoked = wait(
+        s.machine
+            .warden()
+            .args(["revoke", grant.grant_id.as_str()])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    assert!(!revoked.status.success(), "local cleanup failed");
+    assert_eq!(
+        s.broker.state().requests.grants_for(&agent).await.unwrap(),
+        [] as [warden_broker_proto::GrantView; 0]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn e2e_request_github_then_git_credential() {
     let s = setup().await;
     let requested = get_grant(&s).await;

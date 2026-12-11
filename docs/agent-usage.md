@@ -559,6 +559,11 @@ broker that does not support repository-scoped grants (upgrade the broker first)
 Unlike every other grant, this one hands you a credential: revoking the grant stops new
 tokens, and does not recall one already minted. Do not copy the token anywhere.
 
+If the owner has enabled [automatic approval](github-app.md#automatic-approvals)
+for your agent, repository and exact permissions, the normal request can finish
+immediately. Use the expiry Warden reports. An automatic rule can shorten the
+requested window or reuse equivalent access that is already live.
+
 **Extra permissions.** A grant holds the owner's default set (`warden list` prints it; by
 default `contents`, `pull_requests` and `issues` write). When the task needs more, such as
 `checks:read` to read CI results, name it:

@@ -141,13 +141,18 @@ const HEADER_PREFIX: &str = "warden-";
 /// Request extension: the agent whose signature [`verify`] checked. Only
 /// this module can make one, so its presence proves the check passed.
 #[derive(Debug, Clone)]
-pub struct SignedAgent(AgentName);
+pub struct SignedAgent(AgentName, String);
 
 impl SignedAgent {
     /// The agent that signed the request.
     #[must_use]
     pub const fn agent(&self) -> &AgentName {
         &self.0
+    }
+
+    /// The enrolled key that authenticated this particular request.
+    pub(crate) fn key_fingerprint(&self) -> &str {
+        &self.1
     }
 }
 
@@ -494,7 +499,10 @@ async fn authenticate(
         }
     }
 
-    parts.extensions.insert(SignedAgent(agent));
+    parts.extensions.insert(SignedAgent(
+        agent,
+        key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
+    ));
     Ok(Request::from_parts(parts, Body::from(bytes)))
 }
 

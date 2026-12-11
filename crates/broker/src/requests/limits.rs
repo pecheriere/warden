@@ -144,6 +144,16 @@ pub(super) async fn check(
     if duplicate.is_some() {
         return Ok(());
     }
+    check_pending(conn, limits, agent, now).await?;
+    check_new(conn, limits, agent, now).await
+}
+
+async fn check_pending(
+    conn: &mut SqliteConnection,
+    limits: &RequestLimits,
+    agent: &AgentName,
+    now: i64,
+) -> Result<(), RequestError> {
     let pending = sqlx::query(PENDING_AT_LIMIT)
         .bind(agent.as_str())
         .bind(now - PENDING_TTL_SECS)
@@ -161,6 +171,15 @@ pub(super) async fn check(
             retry_after_secs: wait_until(expires_at, now, u32::MAX),
         }));
     }
+    Ok(())
+}
+
+pub(super) async fn check_new(
+    conn: &mut SqliteConnection,
+    limits: &RequestLimits,
+    agent: &AgentName,
+    now: i64,
+) -> Result<(), RequestError> {
     let window = i64::from(limits.window_secs);
     let recent = sqlx::query(NEW_AT_LIMIT)
         .bind(agent.as_str())
@@ -182,6 +201,50 @@ pub(super) async fn check(
         }));
     }
     Ok(())
+}
+
+impl Requests {
+    pub(super) async fn reserve_automatic_check(
+        &self,
+        agent: &AgentName,
+    ) -> Result<(), RequestError> {
+        let mut tx = super::begin(&self.pool).await?;
+        let now = self.clock.now();
+        check_pending(&mut tx, &self.limits, agent, now).await?;
+        check_new(&mut tx, &self.limits, agent, now).await?;
+        let window = i64::from(self.limits.window_secs);
+        sqlx::query("DELETE FROM automatic_checks WHERE agent = ? AND started_at <= ?")
+            .bind(agent.as_str())
+            .bind(now.saturating_sub(window))
+            .execute(&mut *tx)
+            .await?;
+        let over: Option<i64> = sqlx::query_scalar(
+            "SELECT started_at FROM automatic_checks
+             WHERE agent = ? ORDER BY started_at DESC LIMIT 1 OFFSET ?",
+        )
+        .bind(agent.as_str())
+        .bind(i64::from(self.limits.max_new) - 1)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(at) = over {
+            return Err(RequestError::Limited(LimitRefusal::Rate {
+                max: self.limits.max_new,
+                window_secs: self.limits.window_secs,
+                retry_after_secs: wait_until(
+                    at.saturating_add(window),
+                    now,
+                    self.limits.window_secs,
+                ),
+            }));
+        }
+        sqlx::query("INSERT INTO automatic_checks (agent, started_at) VALUES (?, ?)")
+            .bind(agent.as_str())
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
 }
 
 /// Refusals not yet in the audit log, by kind.
@@ -355,7 +418,25 @@ impl Requests {
         if let Err(e) = self.audit.append(event).await {
             tracing::error!(agent = %agent, error = %e, "could not audit refused requests");
             self.refusals.restore(agent, tally);
+            return;
         }
+        if let Err(e) = self.store_limited_history(agent, tally).await {
+            tracing::error!(agent = %agent, error = %e, "could not display refused requests in History");
+        }
+    }
+
+    async fn store_limited_history(
+        &self,
+        agent: &AgentName,
+        tally: Tally,
+    ) -> Result<(), RequestError> {
+        let now = self.clock.now();
+        sqlx::query("INSERT INTO request_limit_history (agent, created_at, pending, rate) VALUES (?, ?, ?, ?)")
+            .bind(agent.as_str()).bind(now)
+            .bind(i64::try_from(tally.pending).unwrap_or(i64::MAX))
+            .bind(i64::try_from(tally.rate).unwrap_or(i64::MAX))
+            .execute(&self.pool).await?;
+        Ok(())
     }
 
     /// Tell the owner, once in a while, that `agent` is being refused. The
@@ -635,6 +716,53 @@ mod tests {
                 "{steps:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn automatic_checks_reserve_capacity_before_github_even_if_no_grant_is_created() {
+        let broker = TestBroker::with_request_limits(RequestLimits {
+            max_pending: 1,
+            max_new: 2,
+            window_secs: 300,
+        })
+        .await;
+        broker.add_agent("bot").await;
+        broker.backend.set_api_secret(
+            crate::testkit::FakeBackend::example_api_secret(),
+            "not-a-real-secret",
+        );
+        let bot = agent("bot");
+        let state = broker.state();
+        let (a, b, c) = tokio::join!(
+            state.requests.reserve_automatic_check(&bot),
+            state.requests.reserve_automatic_check(&bot),
+            state.requests.reserve_automatic_check(&bot),
+        );
+        let counted = [a, b, c];
+        assert_eq!(counted.iter().filter(|result| result.is_ok()).count(), 2);
+        assert_eq!(
+            counted
+                .iter()
+                .filter(|result| matches!(
+                    result,
+                    Err(RequestError::Limited(LimitRefusal::Rate { .. }))
+                ))
+                .count(),
+            1
+        );
+        broker.clock.advance(300);
+        state.requests.reserve_automatic_check(&bot).await.unwrap();
+        broker
+            .create_request(
+                "bot",
+                TestBroker::api_request("github", "read status", Window::M15),
+            )
+            .await;
+        let limited = state.requests.reserve_automatic_check(&bot).await;
+        assert!(matches!(
+            limited,
+            Err(RequestError::Limited(LimitRefusal::Pending { .. }))
+        ));
     }
 
     /// A create that queued for the write lock counts what was added while it

@@ -161,7 +161,8 @@ mod tests {
             [
                 "one_pending",
                 "requests_agent_created_at",
-                "requests_created_at"
+                "requests_created_at",
+                "requests_history_recent",
             ]
         );
         let grant_indexes: Vec<String> = sqlx::query_scalar(
@@ -398,10 +399,16 @@ mod tests {
             [
                 "agent_nonces_expires_at",
                 "agents_key_fingerprint",
+                "automatic_checks_recent",
+                "automatic_decisions_rule",
+                "automatic_grant_rule",
+                "automatic_rule_slot",
                 "grants_not_after",
                 "one_pending",
+                "request_limit_history_recent",
                 "requests_agent_created_at",
                 "requests_created_at",
+                "requests_history_recent",
             ]
         );
     }

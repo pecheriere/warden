@@ -36,6 +36,7 @@ pub use self::end_states::{cancelled, internal_error, not_found, not_pending, un
 pub use self::enroll::enroll;
 use self::format::{clock, ends, utc_parts, window_words};
 pub use self::grants::grants;
+pub(super) use self::history::filtered as history_filtered;
 pub use self::history::history;
 pub use self::pending::pending;
 use self::stated::stated_fields;
@@ -46,8 +47,11 @@ enum Nav {
     Pending,
     Grants,
     History,
+    Automatic,
     Enroll,
 }
+
+pub(super) mod automatic;
 
 /// The header navigation links, `current` marked as the current page.
 fn nav_links(current: Option<Nav>) -> Markup {
@@ -56,6 +60,7 @@ fn nav_links(current: Option<Nav>) -> Markup {
             (Nav::Pending, "/pending", "Pending"),
             (Nav::Grants, "/grants", "Active grants"),
             (Nav::History, "/history", "History"),
+            (Nav::Automatic, "/automatic", "Automatic approvals"),
             (Nav::Enroll, "/enroll", "Enroll a passkey"),
         ] {
             a href=(href) aria-current=[(current == Some(page)).then_some("page")] { (text) }
