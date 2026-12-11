@@ -92,6 +92,10 @@ it. The [threat model](threat-model.md) says what is checked.
 
 ### Request limits
 
+Automatic GitHub approvals and reuse of an active grant count as new requests.
+Configure rules and review decisions in the owner UI. See
+[Automatic approvals](github-app.md#automatic-approvals).
+
 Each agent has its own allowance, so that it cannot flood the owner with
 notifications or grow the database. With the defaults, one agent can have 5
 requests waiting and make 10 new ones every 10 minutes. Every request stored

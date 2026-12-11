@@ -112,7 +112,7 @@ impl Identity {
 /// a token for another repository.
 async fn serve_from<F, Fut>(
     path: &Path,
-    now: i64,
+    now: impl Fn() -> i64,
     identity: &Identity,
     repository: &RepoName,
     asked: &AskedSet,
@@ -123,11 +123,22 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<GithubTokenResponse>>,
 {
-    let loaded = Cache::load(path).filter(|cache| cache.identity == *identity);
+    let lock_path = path.to_owned();
+    let lock = match tokio::task::spawn_blocking(move || cache::lock(&lock_path)).await? {
+        Ok(lock) => Some(lock),
+        Err(error) => {
+            eprintln!("warden: warning: cannot use the GitHub token cache: {error:#}");
+            None
+        }
+    };
+    let loaded = lock
+        .as_ref()
+        .and_then(|_| Cache::load(path))
+        .filter(|cache| cache.identity == *identity);
     if !fresh
         && let Some(entry) = loaded
             .as_ref()
-            .and_then(|c| c.lookup(repository, asked, now))
+            .and_then(|c| c.lookup(repository, asked, now()))
     {
         return Ok(entry.token.clone());
     }
@@ -140,9 +151,11 @@ where
     }
     let token = entry.token.clone();
     let mut cache = loaded.unwrap_or_else(|| Cache::empty(identity.clone()));
-    cache.drop_expired(now);
+    cache.drop_expired(now());
     cache.put(entry);
-    if let Err(e) = cache.write(path) {
+    if lock.is_some()
+        && let Err(e) = cache.write(path)
+    {
         eprintln!(
             "warden: warning: cannot cache the GitHub token, so it is minted anew next time: {e:#}"
         );
@@ -164,17 +177,24 @@ pub async fn cached_or_mint(
     repository: &RepoName,
     asked: &AskedSet,
     fresh: bool,
-    now: i64,
 ) -> Result<Zeroizing<String>> {
     let path = cache::cache_path()?;
     let identity = Identity::of(config);
-    serve_from(&path, now, &identity, repository, asked, fresh, || async {
-        match asked {
-            AskedSet::Default => require_scoped(&config.server).await?,
-            AskedSet::Exactly(_) => require_permissions(&config.server).await?,
-        }
-        Ok(client.github_token(repository, asked).await?)
-    })
+    serve_from(
+        &path,
+        unix_now,
+        &identity,
+        repository,
+        asked,
+        fresh,
+        || async {
+            match asked {
+                AskedSet::Default => require_scoped(&config.server).await?,
+                AskedSet::Exactly(_) => require_permissions(&config.server).await?,
+            }
+            Ok(client.github_token(repository, asked).await?)
+        },
+    )
     .await
 }
 
@@ -198,7 +218,7 @@ pub async fn obtain(
     fresh: bool,
 ) -> Result<Zeroizing<String>> {
     let (config, client) = crate::client()?;
-    match cached_or_mint(&config, &client, repository, asked, fresh, unix_now()).await {
+    match cached_or_mint(&config, &client, repository, asked, fresh).await {
         Ok(token) => Ok(token),
         Err(e) if is_no_grant(&e) => {
             let dir = std::env::current_dir().ok();
@@ -216,7 +236,7 @@ pub async fn obtain(
                 dir.as_deref(),
             )
             .await?;
-            cached_or_mint(&config, &client, repository, asked, fresh, unix_now())
+            cached_or_mint(&config, &client, repository, asked, fresh)
                 .await
                 .map_err(explain)
         }

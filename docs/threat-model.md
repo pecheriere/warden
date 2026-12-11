@@ -14,8 +14,9 @@ to go wrong. Both are the project's own, not an independent review.
 
 warden protects against an agent that holds standing credentials, against
 an agent that approves its own access, and against secrets leaking to the
-agent or to notification services. Every grant needs the owner's passkey on
-the owner's phone, is bounded in time and scope, and is audited.
+agent or to notification services. Grants are bounded in time and scope and
+are audited. The owner's phone passkey authorizes individual approvals and
+every version of an automatic approval rule.
 
 warden does **not** protect against:
 
@@ -30,7 +31,8 @@ warden does **not** protect against:
   host gets every secret at rest.
 - **A compromised agent machine, within its approvals.** Code running as the
   agent's OS user can make requests and use that agent's grants while they
-  last. Each request still needs the owner's approval.
+  last. A compromised key-signed agent can repeatedly obtain the exact access
+  the owner enabled for it in an automatic approval rule.
 - **Use of a grant for another task by the same agent.** Grants are not tied
   to a task: everything that runs as the agent's OS user can use any of the
   agent's active grants (issue
@@ -468,8 +470,8 @@ These were recorded during implementation and are accepted for this release.
   stop code running as the agent's operating-system user: whatever can reach
   the agent's `ssh-agent` socket can ask it to sign, for as long as it runs
   there. That is the same position as a prompt-injected agent, and the
-  defences are the same: every request still needs the owner's passkey
-  approval on the phone, grants are short and scoped, and revoking the agent
+  defences are owner approval on the phone, short scoped grants, and limiting
+  any automatic approvals to routine GitHub access. Revoking the agent
   ends all use of its key, hardware-backed or not. Hardware-backed keys are
   recommended because they leave the attacker only that access while they
   are on the machine, with nothing to take away; a plain key file can be
@@ -1220,6 +1222,28 @@ What holds:
 **If GitHub is unavailable**, minting fails with a 503 and the agent's `git` or `gh` call
 fails, saying so. Nothing falls back to another credential.
 
+### Automatic GitHub approvals
+
+An enabled rule authorizes repeated access for its bound agent key. The
+maximum grant duration limits each grant, and the rule's lifetime limits how
+long the agent can reapply. An attacker who can sign as that agent can keep
+asking for matching access until the rule expires, the owner pauses it, or the
+agent is revoked. A rule that stays enabled indefinitely is a durable
+authorization for its scope.
+
+The owner verifies the exact repositories, agent key, effective permissions
+and window limits in a one-use passkey ceremony on the approval listener.
+The broker verifies the requesting key, App installation, repository name
+and ID, current policy and permission levels before applying the stored rule.
+The agent's goal and session label supply context for History. Scope changes
+detected by the broker can stop a rule and require review.
+
+The grant, rule version and history entry are recorded together. The broker
+refuses the grant if it cannot record the authorization in the audit log.
+Pausing or deleting a rule ends its grants using the durable revocation path.
+The GitHub bearer token lifetime and the repository's own push and merge rules
+still apply. See [the owner controls](github-app.md#automatic-approvals).
+
 ## Phone-approved releases
 
 An agent can ask the owner to approve one release: a tag at a commit of a repository. The
@@ -1341,8 +1365,8 @@ What it exposes, and why that is accepted:
   methods and path prefix; whether a GitHub App is configured; whether commit signing and
   releases are available; and the shared maximum duration. An agent on the owner's host can
   already see the network and its own SSH configuration, so hiding addresses by default
-  protects little, and the listing grants nothing: every request still needs the owner's
-  passkey. A copied agent key gets the same list ([risk 9](security-assessment.md#ranked-risks)).
+  protects little, and the listing grants nothing. A copied agent key gets
+  the same list ([risk 9](security-assessment.md#ranked-risks)).
 - **Nothing secret is in it.** The listing types have no field for a host key, a relay
   credential, a secret value or a private key, so none can reach the response by accident.
   Commit signing is answered from whether a key is configured, without reading it. Releases
@@ -1412,8 +1436,7 @@ go around it can:
 - **Use another tool.** The hook sees only the Bash tool. Reading a file such as
   `~/.netrc`, fetching a page or calling an MCP server goes past it.
 
-warden's boundary stays where it was: the agent never holds the secret or the key, and
-every grant needs the owner's passkey. The hook adds nothing to it and takes nothing away.
+The broker's own checks enforce owner approval and the scope of each grant.
 
 What it must not do, and how it is kept from it:
 

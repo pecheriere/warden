@@ -58,7 +58,8 @@ and secure by construction.
 
 ## 3. Non-goals (v1)
 
-- Standing / "always allow" approvals. Every window starts with an owner tap.
+- Standing credentials. Optional [automatic GitHub approvals](github-app.md#automatic-approvals)
+  issue ordinary expiring grants under a rule the owner reviewed with a passkey.
 - Multiple approvers, quorum, teams, RBAC.
 - Keystroke/session recording for SSH (session start/end and bytes only).
 - Revocation of already-issued certificates on target hosts (KRL

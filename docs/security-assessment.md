@@ -6,6 +6,14 @@ risk 6. Both lockfiles also replace the yanked Serde packages with an
 unyanked release that meets the dependency age requirement.
 See [RustSec's affected API and key rotation guidance](https://rustsec.org/advisories/RUSTSEC-2026-0662.html).
 
+**2026-12-11, automatic GitHub approvals.** Risks 1, 2 and 9 increase within
+the scope of any enabled rule: an agent or a holder of its signing key can ask
+repeatedly without a phone prompt. The reviewed rule binds the key, repository
+ID and name, App installation, exact permissions and duration. A short grant
+window does not limit how many times a valid rule can be used. The owner can
+pause a rule and end its grants in one action. The GitHub token expiry still
+applies. See [the threat model](threat-model.md#automatic-github-approvals).
+
 **Date: 2026-12-03.** Reviewed for release 0.19.0. This release changes
 owner-approved grant durations and updates passkey verification and dependencies.
 The workspace and fuzz builds use the patched URL parser for RUSTSEC-2026-0592

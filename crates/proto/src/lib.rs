@@ -389,6 +389,19 @@ pub struct CreatedResponse {
     /// `None` from brokers older than the field, which do not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<bool>,
+    /// The rule answered immediately, when present. Status returns the grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic: Option<AutomaticApproval>,
+}
+
+/// How a matching automatic approval rule answered a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomaticApproval {
+    /// A fresh grant was recorded.
+    Granted,
+    /// Equivalent access was already live.
+    Reused,
 }
 
 /// One of the agent's own requests still waiting for the owner, as listed by

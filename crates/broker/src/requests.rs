@@ -45,6 +45,7 @@ pub use self::revocation::write_entries_within;
 pub use self::revocation::{AuditOutcome, EntriesWritten, unwritten_entries, write_entries};
 pub(crate) use self::transition::{begin, note_if_not_applied, record};
 
+pub(crate) mod automatic;
 mod bus;
 mod commit_signing;
 mod daily_use;
@@ -81,6 +82,7 @@ mod create;
 mod decide;
 mod expiry;
 mod grants;
+pub(crate) mod history;
 
 pub use self::expiry::sweep_loop;
 pub use self::grants::revoke_agent;
@@ -353,6 +355,7 @@ pub struct HistoryEntry {
     pub created_at: i64,
     /// Granted window in seconds, if the request was approved.
     pub granted_secs: Option<i64>,
+    pub(crate) details: history::Details,
 }
 
 /// A grant that is still usable.
@@ -376,6 +379,7 @@ pub struct ActiveGrant {
     pub not_after: i64,
     /// Which steps have been claimed, for a release grant; `None` for other kinds.
     pub release: Option<ReleaseProgress>,
+    pub(crate) automatic_rule: Option<Id>,
 }
 
 /// An active relay grant, as the relay needs it to admit an agent.

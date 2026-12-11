@@ -73,6 +73,48 @@ fn write_one(path: &Path, token: &str, expires_at: i64) {
     write_entries(path, vec![entry(token, expires_at, REPO, 1001)]);
 }
 
+#[tokio::test]
+async fn local_revoke_removes_a_token_from_a_concurrent_mint_warden_ftv() {
+    let dir = dir();
+    let path = dir.cache.clone();
+    let response = response(FRESH, NOW + 3600, REPO, 1001);
+    let grant = response.grant_id.clone();
+    let (minting, mint_started) = tokio::sync::oneshot::channel();
+    let (finish_mint, finish) = tokio::sync::oneshot::channel();
+    let mint_path = path.clone();
+    let mint = tokio::spawn(async move {
+        serve_from(
+            &mint_path,
+            || NOW,
+            &identity(),
+            &repo(REPO),
+            &AskedSet::Default,
+            true,
+            || async {
+                minting.send(()).unwrap();
+                finish.await.unwrap();
+                Ok(response)
+            },
+        )
+        .await
+        .unwrap()
+    });
+    mint_started.await.unwrap();
+    let second_handle = fs::File::open(path.with_extension("lock")).unwrap();
+    assert!(
+        second_handle.try_lock().is_err(),
+        "the mint owns the lock during its request"
+    );
+    let revoke_path = path.clone();
+    let revoke = tokio::task::spawn_blocking(move || {
+        super::cache::rewrite_without(&revoke_path, |cache| cache.discard(&grant)).unwrap()
+    });
+    finish_mint.send(()).unwrap();
+    assert_eq!(mint.await.unwrap().as_str(), FRESH);
+    assert!(revoke.await.unwrap());
+    assert!(!path.exists());
+}
+
 /// Serve `repository` from `path` at [`NOW`] as [`identity`], minting [`FRESH`] when
 /// needed; returns the token and whether a mint happened.
 async fn serve_for(path: &Path, repository: &str) -> (String, bool) {
@@ -95,7 +137,7 @@ async fn serve_as(
     let minted = Cell::new(false);
     let token = serve_from(
         path,
-        NOW,
+        || NOW,
         identity,
         &repo(repository),
         &AskedSet::Default,
@@ -424,7 +466,7 @@ async fn a_token_that_is_not_well_formed_is_refused_and_not_cached() {
     let d = dir();
     let refused = serve_from(
         &d.cache,
-        NOW,
+        || NOW,
         &identity(),
         &repo(REPO),
         &AskedSet::Default,
@@ -453,7 +495,7 @@ async fn mint_answer_for_other_repository_is_refused() {
     let d = dir();
     let refused = serve_from(
         &d.cache,
-        NOW,
+        || NOW,
         &identity(),
         &repo(REPO),
         &AskedSet::Default,
@@ -486,7 +528,7 @@ async fn a_failed_mint_keeps_its_call_error() {
     let d = dir();
     let e = serve_from(
         &d.cache,
-        NOW,
+        || NOW,
         &identity(),
         &repo(REPO),
         &AskedSet::Default,

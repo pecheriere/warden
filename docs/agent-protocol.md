@@ -695,6 +695,12 @@ who missed the notification finds the request on the Pending page of the approva
 UI until it expires, and nothing about the request changes for you if they open it
 there: same id, same fingerprint, same expiry.
 
+A GitHub request answered by an [automatic approval rule](github-app.md#automatic-approvals)
+adds `"automatic":"granted"` for a fresh grant or `"automatic":"reused"` for an
+equivalent grant that is already live. It returns the fingerprint of the request
+as submitted. A reused grant has `"created":false`. Read the approved grant and
+actual expiry from the status endpoint. Neither result sends an approval prompt.
+
 ### `GET /v1/requests`
 
 The agent's own requests still waiting for a decision, soonest expiry first, so a
@@ -778,7 +784,8 @@ sees the outcome.
   `access`, described in section 7). `not_after` reflects the window the
   owner approved, which may differ from the one asked for.
 - `denied`: do not retry the same request; ask the owner what to change.
-- `expired`: nobody decided within 10 minutes. Retry later, not in a loop.
+- `expired`: the request went unanswered for 10 minutes, or the grant
+  reused by an automatic decision reached its expiry. Retry later if needed.
 - `cancelled`: the agent withdrew it.
 - `revoked`: it was approved, then the grant was revoked.
 - `error`: it failed, for example no notification could be delivered;

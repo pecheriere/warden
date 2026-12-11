@@ -54,8 +54,9 @@ devices and APIs without holding a standing credential for them. You run the ser
 yourself, so you need to be comfortable administering a Linux host and a
 tailnet.
 
-Each warden server has one owner, who approves every request. One owner can
-have many agents, but there are no teams, roles or shared approvals.
+Each warden server has one owner and can serve many agents. The owner approves
+individual requests and can set [automatic approval rules for routine GitHub
+requests](docs/github-app.md#automatic-approvals).
 
 **Status: early.** The current release is **0.19.0**. warden has a single
 maintainer and has not had an independent security review. Before 1.0,
@@ -393,8 +394,9 @@ token. See [Agent usage](docs/agent-usage.md#releases),
 
 ## Security
 
-- **An agent can only ask.** Every grant needs a passkey approval from your
-  enrolled device, on an approval page that only your phone can reach.
+- **An agent can only ask.** Your enrolled passkey authorizes individual
+  approvals and narrowly scoped automatic approval rules. The approval pages
+  are reachable only from your phone.
 - **Bounded grants.** Each grant is limited to the duration and scope you approve,
   with a duration from 1 minute to 365 days. API requests are read-only unless the agent asks
   for more, and the page says so. On a certificate target the limit is on new

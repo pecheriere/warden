@@ -124,6 +124,11 @@
     duration?.addEventListener('input', updatePresets);
     let expired = false;
 
+    document.getElementById('set-up-rule')?.addEventListener('click', () => {
+      const params = new URLSearchParams({ window: duration.value.trim() });
+      window.location.assign(`${base}/automatic?${params}`);
+    });
+
     approve?.addEventListener('click', async () => {
       busy(controls, true);
       try {
@@ -172,10 +177,67 @@
     }
   };
 
+  const setupAutomaticRules = () => {
+    if (window.location.pathname === '/grants') {
+      const notice = sessionStorage.getItem('warden-rule-stop');
+      if (notice) {
+        sessionStorage.removeItem('warden-rule-stop');
+        show(notice, true);
+      }
+    }
+    for (const form of document.querySelectorAll('.rule-form')) {
+      const date = form.querySelector('#rule-end');
+      const seconds = form.querySelector('[name="expires_at"]');
+      if (date.dataset.end) {
+        const end = new Date(Number(date.dataset.end) * 1000);
+        end.setMinutes(end.getMinutes() - end.getTimezoneOffset());
+        date.value = end.toISOString().slice(0, 16);
+      }
+      form.addEventListener('submit', () => {
+        seconds.disabled = !date.value;
+        if (date.value) seconds.value = String(new Date(date.value).getTime() / 1000);
+      });
+    }
+    const enable = document.getElementById('enable-rule');
+    enable?.addEventListener('click', async () => {
+      enable.disabled = true;
+      try {
+        const input = JSON.parse(enable.dataset.input);
+        const started = await post('/automatic/begin', { input, digest: enable.dataset.digest });
+        show('Confirm with your passkey…', true);
+        const credential = await getAssertion(started.options);
+        const result = await post('/automatic/finish', { input, credential, ceremony: started.ceremony });
+        show(result.message, true);
+        window.location.assign('/automatic');
+      } catch (error) {
+        show(error.message, false);
+        enable.disabled = false;
+      }
+    });
+    for (const button of document.querySelectorAll('button[data-stop-rule]')) {
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          const result = await post(button.dataset.stopRule, {});
+          show(result.message, true);
+          const card = button.closest('.rule-card');
+          if (button.closest('.grant')) {
+            sessionStorage.setItem('warden-rule-stop', result.message);
+            window.location.reload();
+          } else if (card && button.dataset.stopRule.endsWith('/delete')) card.remove();
+          else if (card) card.querySelector('.chip').textContent = 'Paused';
+        } catch (error) {
+          show(error.message, false);
+          button.disabled = false;
+        }
+      });
+    }
+  };
+
   // --- grants page --------------------------------------------------------------
 
   const setupGrants = () => {
-    for (const button of document.querySelectorAll('button.revoke')) {
+    for (const button of document.querySelectorAll('button.revoke[data-grant]')) {
       button.addEventListener('click', async () => {
         button.disabled = true;
         try {
@@ -721,6 +783,7 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     setupApproval();
+    setupAutomaticRules();
     setupGrants();
     setupPending();
     setupLive();

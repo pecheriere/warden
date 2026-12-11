@@ -28,6 +28,10 @@ database without a backup.
 
 ## Passkeys
 
+Migration 0014 preserves enrolled passkeys and indexes existing requests for
+History. On upgrade, the owner can create rules in the approval UI. See
+[Automatic approvals](github-app.md#automatic-approvals).
+
 The broker uses WebAuthn 0.6.2 with RustCrypto. Passkeys enrolled on 0.5.5
 continue to work without re-enrollment or a database migration. Source builds
 no longer require OpenSSL.

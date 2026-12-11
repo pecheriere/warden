@@ -48,7 +48,7 @@ pub(crate) async fn request_github(
     announce(&grant);
     // Tokens minted before the approval were cut to the permissions the grant then
     // had: they are not served in place of one that may hold more now.
-    if let Err(e) = github_token::discard_repositories(&repositories) {
+    if let Err(e) = github_token::discard_repositories(&repositories).await {
         eprintln!("warden: warning: cannot clear the cached GitHub tokens: {e:#}");
     }
     println!(
