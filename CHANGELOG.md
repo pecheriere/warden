@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Use the patched P-521 and ECDSA releases for RUSTSEC-2026-0662 and replace
+  yanked Serde releases with the latest releases that meet the dependency age rule.
+
 ## [0.19.0] - 2026-12-03
 
 ### Upgrading

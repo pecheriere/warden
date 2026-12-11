@@ -1,5 +1,11 @@
 # Security assessment
 
+**2026-12-11, P-521 and ECDSA updates.** The workspace and fuzz lockfiles
+select the patched releases for RUSTSEC-2026-0662. This addresses dependency
+risk 6. Both lockfiles also replace the yanked Serde packages with an
+unyanked release that meets the dependency age requirement.
+See [RustSec's affected API and key rotation guidance](https://rustsec.org/advisories/RUSTSEC-2026-0662.html).
+
 **Date: 2026-12-03.** Reviewed for release 0.19.0. This release changes
 owner-approved grant durations and updates passkey verification and dependencies.
 The workspace and fuzz builds use the patched URL parser for RUSTSEC-2026-0592
