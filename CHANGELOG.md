@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-11
+
 ### Added
 
 - Owners can use a passkey to enable automatic approval of routine GitHub
@@ -22,6 +24,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Security
 
+- Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 - Use the patched P-521 and ECDSA releases for RUSTSEC-2026-0662 and replace
   yanked Serde releases with the latest releases that meet the dependency age rule.
 

@@ -110,12 +110,13 @@ sudo apt install "./$file"              # or: sudo dnf install "./$file"
 The packages hold only the CLI. They are not signed with a package key, so
 `dnf install` of a local file relies on the check above.
 
-On another platform, build it instead, with Rust 1.99 or later. For an older
-release, which has no binaries, use its tag in the same command:
+On another platform, build the CLI from source with Rust 1.99 or later:
 
 ```sh
-cargo install --locked --git https://github.com/pecheriere/warden --tag v0.19.0 warden-broker-cli
+cargo install --locked --git https://github.com/pecheriere/warden --tag v0.20.0 warden-broker-cli
 ```
+
+For an older release without binaries, substitute that release's tag.
 
 The machine must be on the tailnet, and the tailnet policy must let it reach
 the agent API (and the relay, if you have relay targets), but **never the

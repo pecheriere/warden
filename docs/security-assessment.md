@@ -1,5 +1,9 @@
 # Security assessment
 
+**Date: 2026-12-11.** Reviewed for release 0.20.0. This release adds automatic
+GitHub approvals and request History, corrects local revocation handling,
+and updates the dependencies described below.
+
 **2026-12-11, P-521 and ECDSA updates.** The workspace and fuzz lockfiles
 select the patched releases for RUSTSEC-2026-0662. This addresses dependency
 risk 6. Both lockfiles also replace the yanked Serde packages with an
@@ -14,7 +18,7 @@ window does not limit how many times a valid rule can be used. The owner can
 pause a rule and end its grants in one action. The GitHub token expiry still
 applies. See [the threat model](threat-model.md#automatic-github-approvals).
 
-**Date: 2026-12-03.** Reviewed for release 0.19.0. This release changes
+**2026-12-03, release 0.19.0.** This release changes
 owner-approved grant durations and updates passkey verification and dependencies.
 The workspace and fuzz builds use the patched URL parser for RUSTSEC-2026-0592
 and the same patched Curve25519 series across SSH certificate issuance, agent
