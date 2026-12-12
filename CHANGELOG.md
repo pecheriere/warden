@@ -23,6 +23,11 @@ All notable changes to this project are recorded here. The format follows
   and release requests for key-signed agents or trusted devices. Rules survive grant expiry
   and revocation. A release rule stays bound to one version and commit.
 
+### Security
+
+- Upgrade the relay to RustCrypto `rsa` 0.10.0 and remove the RUSTSEC-2023-0071
+  exception. GitHub App signing continues to use AWS-LC.
+
 ## [0.20.0] - 2026-12-11
 
 ### Added
