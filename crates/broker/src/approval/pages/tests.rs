@@ -198,6 +198,7 @@ fn active(n: u8, request: CreateRequest, access: GrantAccess) -> ActiveGrant {
         not_before: NOW - 300,
         not_after: NOW + 1800,
         release: None,
+        auto_approved: false,
         automatic_rule: None,
     }
 }
@@ -522,6 +523,48 @@ fn kind_pages() -> impl Iterator<Item = (&'static str, Markup)> {
         .chain(release_fixtures::release_pages())
         .chain(longest_fingerprint_pages())
         .chain(automatic_pages())
+        .chain(remembered_ssh_pages())
+}
+
+fn remembered_ssh_pages() -> Vec<(&'static str, Markup)> {
+    use crate::requests::automatic::{ExactDetails, ExactScope, RuleTarget, page_fixture};
+    let (mut rule, mut plan) = page_fixture();
+    let mut grant = active_grants().pop().unwrap();
+    grant.auto_approved = true;
+    grant.automatic_rule = Some(rule.id.clone());
+    grant.not_before = NOW - 180;
+    grant.not_after = NOW + 720;
+    let view = pending(
+        grant.agent.clone(),
+        grant.request.clone(),
+        ssh_destination(SshMode::Relay),
+    );
+    rule.scope.target = RuleTarget::Exact(ExactScope {
+        access: view.request.access.clone(),
+        destination_digest: view.destination_digest(),
+        details: ExactDetails::Ssh {
+            relay: true,
+            host: "switch-01.lan".to_owned(),
+            port: 22,
+        },
+    });
+    plan.scopes = vec![rule.scope.clone()];
+    let saved = super::automatic::saved(&[rule], NOW);
+    vec![
+        (
+            "automatic-ssh",
+            super::automatic::review(
+                &plan,
+                "reviewed",
+                "{}",
+                Some((Window::M15, &view, "fixture")),
+            ),
+        ),
+        (
+            "access-ssh",
+            super::access(&[grant], &[], &LinkHosts::default(), NOW, 0, &saved),
+        ),
+    ]
 }
 
 fn automatic_pages() -> Vec<(&'static str, Markup)> {
@@ -543,14 +586,26 @@ fn automatic_pages() -> Vec<(&'static str, Markup)> {
     );
     let reviewed = super::automatic::review(&plan, "reviewed", "{}", None);
     let version = super::automatic::version(&rule.id, rule.revision, &rule.scope);
+    let saved = super::automatic::saved(std::slice::from_ref(&rule), NOW);
+    let crate::requests::automatic::RuleTarget::Github(github) = &rule.scope.target else {
+        unreachable!()
+    };
+    let request = github_fixtures::extras_view("checks:read");
+    let combined = super::automatic::review(
+        &plan,
+        "reviewed",
+        "{}",
+        Some((Window::M15, &request, "fixture")),
+    );
     let mut grant = github_fixtures::github_grant(
         12,
         warden_broker_proto::github_token::GrantScope::repositories(vec![
-            rule.scope.repository.clone(),
+            github.repositories[0].clone(),
         ])
         .unwrap(),
     );
     grant.automatic_rule = Some(rule.id.clone());
+    grant.auto_approved = true;
     grant.not_before = NOW - 120;
     grant.not_after = NOW + 780;
     let mut past = history_entries();
@@ -579,10 +634,15 @@ fn automatic_pages() -> Vec<(&'static str, Markup)> {
     vec![
         ("automatic-settings", settings),
         ("automatic-review", reviewed),
+        ("automatic-combined", combined),
+        (
+            "access-saved-only",
+            super::access(&[], &[], &LinkHosts::default(), NOW, 0, &saved),
+        ),
         ("automatic-version", version),
         (
             "grants-automatic",
-            grants(&[grant], &[], &LinkHosts::default(), NOW, 0),
+            super::access(&[grant], &[], &LinkHosts::default(), NOW, 0, &saved),
         ),
         ("history-automatic", history(&past, &LinkHosts::default())),
     ]
@@ -697,7 +757,7 @@ fn pending_cards_offer_both_decisions_and_never_guess_at_the_scope() {
     let entries = pending_entries();
     let html = super::pending(&entries, &LinkHosts::default(), NOW).into_string();
     assert_eq!(html.matches("<section class=\"card pending\"").count(), 4);
-    assert_eq!(html.matches("Approve…</button>").count(), 4, "{html}");
+    assert_eq!(html.matches("Review</button>").count(), 4, "{html}");
     assert_eq!(html.matches(">Deny</button>").count(), 4, "{html}");
     for entry in &entries {
         assert!(html.contains(entry.fingerprint.as_str()), "{html}");

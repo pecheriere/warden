@@ -53,8 +53,8 @@ pub(in crate::approval) fn filtered(
             table.history {
                 thead {
                     tr {
-                        th.label { "Time" } th.label { "Agent" } th.label { "Goal" } th.label { "Access" }
-                        th.label { "Fingerprint" } th.label { "Status" } th.label { "Window" }
+                        th.label { "Agent" } th.label { "Access" } th.label { "Goal" }
+                        th.label { "Status" } th.label { "Details" }
                     }
                 }
                 tbody {
@@ -63,21 +63,22 @@ pub(in crate::approval) fn filtered(
                         // the cell there, where the header row is hidden.
                         @let (date, time) = utc_parts(entry.created_at);
                         tr {
-                            td data-label="Time" {
-                                span { span.nowrap { (date) } " " span.nowrap { (time) } }
-                            }
-                            td.who data-label="Agent" { bdi { (entry.agent) } }
-                            td data-label="Goal" {
-                                bdi { (entry.request.goal) }
-                                (stated_lines(&entry.request, hosts))
+                            td.who data-label="Agent" {
+                                bdi { (entry.agent) }
+                                span.detail { span.nowrap { (date) } " " span.nowrap { (time) } }
                             }
                             td data-label="Access" { (access(&entry.request.access)) }
-                            td data-label="Fingerprint" { span { (fingerprint_forms(&entry.fingerprint)) } }
+                            td data-label="Goal" { bdi { (entry.request.goal) } }
                             td data-label="Status" { (decision(entry)) }
-                            td data-label="Window" {
-                                "Asked " (entry.request.window)
-                                @if let Some(secs) = entry.granted_secs {
-                                    span { "Granted " (secs_label(secs)) }
+                            td data-label="Details" {
+                                details.disclosure {
+                                    summary { "Request details" }
+                                    (stated_lines(&entry.request, hosts))
+                                    div { "Fingerprint " (fingerprint_forms(&entry.fingerprint)) }
+                                    div { "Asked " (entry.request.window) }
+                                    @if let Some(secs) = entry.granted_secs {
+                                        div { "Granted " (secs_label(secs)) }
+                                    }
                                 }
                             }
                         }

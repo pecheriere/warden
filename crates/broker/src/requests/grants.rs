@@ -163,6 +163,7 @@ impl Requests {
     pub async fn active_grants(&self) -> Result<Vec<ActiveGrant>, RequestError> {
         let rows = sqlx::query(
             "SELECT g.id, g.agent, g.not_before, g.not_after, g.view, r.body, r.fingerprint, d.rule_id, \
+             (r.device_read OR r.approval_token_hash LIKE 'automatic:%') AS auto_approved, \
              s.tag_claimed_at, s.manifest_claimed_at, s.publish_claimed_at \
              FROM grants g JOIN requests r ON r.id = g.request_id \
              LEFT JOIN release_steps s ON s.grant_id = g.id \
@@ -188,6 +189,7 @@ impl Requests {
                     access: view.access,
                     not_before: row.try_get("not_before")?,
                     not_after: row.try_get("not_after")?,
+                    auto_approved: row.try_get("auto_approved")?,
                     automatic_rule: row
                         .try_get::<Option<String>, _>("rule_id")?
                         .map(|_| parse(row, "rule_id"))

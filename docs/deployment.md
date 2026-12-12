@@ -935,6 +935,8 @@ rebuilds; the credentials file can be reissued with
 ### Upgrades
 
 Back up and restore automatic approval rules together with the broker database.
+After a restore, review **Access** before reconnecting agents. An older
+backup can restore rules the owner has since removed.
 After migrating an existing database to migration 0014, the owner can set rules
 from the approval listener using the enrolled passkey. See
 [Automatic approvals](github-app.md#automatic-approvals).

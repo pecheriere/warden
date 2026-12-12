@@ -59,7 +59,7 @@ async fn approval_page_names_app_installation_and_permissions() {
     assert!(
         pending
             .body
-            .contains("Can push and merge on <bdi>example-owner/example-repo</bdi>"),
+            .contains("Review the request to see its GitHub permissions."),
         "{}",
         pending.body
     );

@@ -275,6 +275,10 @@ async fn device_reads_require_exact_url_and_never_authorize_writes() {
         panic!("expected a read grant")
     };
     assert_eq!(view.not_after - view.not_before, 900);
+    let page = broker.get("/grants").await;
+    assert!(page.body.contains("Operator-approved GETs"));
+    assert!(page.body.contains(&url));
+    assert!(!page.body.contains("data-remove-rule"));
     let again = device_post(&broker, "/v1/requests", &request).await;
     assert_eq!(again.json()["id"], first.json()["id"]);
     assert_eq!(broker.capture.rung().len(), 0);
@@ -315,4 +319,116 @@ async fn device_reads_require_exact_url_and_never_authorize_writes() {
         device_post(&broker, &path, &ok).await.status,
         StatusCode::UNAUTHORIZED
     );
+}
+
+async fn save_device_rule(broker: &TestBroker, token: &str) {
+    let mut authenticator = broker.enroll_soft_passkey().await;
+    let page = broker.get(&format!("/approve/{token}/automatic")).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let digest = page
+        .body
+        .split_once("data-digest=\"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    let input = json!({
+        "approval":{"token":token,"window":"15m"},
+        "rule":{"agent":"build-agent","repositories":[],"cap":"15m","extras":null,"expires_at":null,"replace":null}
+    });
+    let begin = broker
+        .post_json("/automatic/begin", &json!({"input":input, "digest":digest}))
+        .await;
+    let (ceremony, credential) = TestBroker::sign(&mut authenticator, &begin);
+    let saved = broker
+        .post_json(
+            "/automatic/finish",
+            &json!({"input":input,"ceremony":ceremony,"credential":credential}),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+}
+
+#[tokio::test]
+async fn device_get_falls_through_to_owner_rule_only_without_an_operator_read() {
+    for enrolled in [false, true] {
+        let broker = TestBroker::new().await;
+        let upstream = HttpsUpstream::start().await;
+        let state = broker.state();
+        let agent = "build-agent".parse().unwrap();
+        let url = upstream.url("/v1/hello");
+        broker
+            .backend
+            .set_api_secret(upstream.policy("svc"), SECRET);
+        let reads = if enrolled {
+            vec![format!("svc={url}").parse().unwrap()]
+        } else {
+            Vec::new()
+        };
+        warden_broker::agents::add_device_with_reads(&state.pool, &state.audit, &agent, &reads)
+            .await
+            .unwrap();
+        let mut request = TestBroker::api_request("svc", "Check status", Window::M15);
+        if let Access::Api {
+            methods,
+            path_prefix,
+            ..
+        } = &mut request.access
+        {
+            *methods = Some(vec!["GET".to_owned()]);
+            *path_prefix = Some("/v1/hello".to_owned());
+        }
+        // Seed the same owner rule even when the operator also approved
+        // this URL. A regular device request would take the operator path.
+        let (first, token) = broker.create_request("build-agent", request.clone()).await;
+        save_device_rule(&broker, &token).await;
+        let RequestStatus::Approved(original) = state
+            .requests
+            .status(&agent, &first.id, Duration::ZERO)
+            .await
+            .unwrap()
+        else {
+            panic!("expected owner approval");
+        };
+        state
+            .requests
+            .revoke_grant(&original.grant_id, "owner")
+            .await
+            .unwrap();
+
+        let next = device_post(&broker, "/v1/requests", &json!(request)).await;
+        assert_eq!(next.status, StatusCode::CREATED, "{}", next.body);
+        let id = serde_json::from_value(next.json()["id"].clone()).unwrap();
+        let RequestStatus::Approved(view) = state
+            .requests
+            .status(&agent, &id, Duration::ZERO)
+            .await
+            .unwrap()
+        else {
+            panic!("expected automatic approval");
+        };
+        assert_ne!(view.grant_id, original.grant_id);
+        assert_eq!(
+            broker.audit_events("device_read_approved").len(),
+            usize::from(enrolled)
+        );
+        assert_eq!(
+            broker.audit_events("automatically_approved").len(),
+            usize::from(!enrolled)
+        );
+        let path = format!("/v1/grants/{}/http", view.grant_id);
+        let mut call = json!({"url":url,"method":"GET","headers":[],"body_b64":null});
+        assert_eq!(
+            device_post(&broker, &path, &call).await.status,
+            StatusCode::OK
+        );
+        call["url"] = json!(format!("{url}?page=2"));
+        let expected = if enrolled {
+            StatusCode::FORBIDDEN
+        } else {
+            StatusCode::OK
+        };
+        assert_eq!(device_post(&broker, &path, &call).await.status, expected);
+    }
 }

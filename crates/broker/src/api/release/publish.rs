@@ -57,10 +57,12 @@ const TAG_UNREADABLE: &str = "its tag could not be read back";
 pub(in crate::api) async fn publish(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
+    identity: Option<axum::Extension<crate::identity::RuleIdentity>>,
     body: Result<ApiJson<ReleaseTarget>, Failure>,
 ) -> Result<Json<PublishResponse>, Failure> {
     let body = body.map(|ApiJson(target)| target);
-    tokio::spawn(audited(state, agent, body))
+    let key = identity.map(|axum::Extension(id)| id.0);
+    tokio::spawn(audited(state, agent, key, body))
         .await
         .map_err(|_| Failure::Request(RequestError::Internal("release step task failed")))?
         .map(Json)
@@ -69,10 +71,11 @@ pub(in crate::api) async fn publish(
 async fn audited(
     state: AppState,
     agent: AgentName,
+    key: Option<String>,
     body: Result<ReleaseTarget, Failure>,
 ) -> Result<PublishResponse, Failure> {
     let mut grant_id = None;
-    let result = run(&state, &agent, body, &mut grant_id).await;
+    let result = run(&state, &agent, key.as_deref(), body, &mut grant_id).await;
     if let Err(failure) = &result {
         record_refusal(&state, &agent, ReleaseStep::Publish, grant_id, failure).await;
     }
@@ -171,11 +174,13 @@ async fn changed_since_checked(
 async fn run(
     state: &AppState,
     agent: &AgentName,
+    authenticated_key: Option<&str>,
     body: Result<ReleaseTarget, Failure>,
     seen: &mut Option<Id>,
 ) -> Result<PublishResponse, Failure> {
     let step = ReleaseStep::Publish;
-    let (target, Ready { release, key, app }) = prepare(state, agent, body, step, seen).await?;
+    let (target, Ready { release, key, app }) =
+        prepare(state, agent, authenticated_key, body, step, seen).await?;
     let grant = release.grant();
     let now = state.clock.now();
 

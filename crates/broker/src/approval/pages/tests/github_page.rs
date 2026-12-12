@@ -486,3 +486,27 @@ fn also_live_absent_without_other_grants() {
         assert!(!html.contains("Also live"), "{html}");
     }
 }
+
+#[test]
+fn github_badge_follows_the_permission_set_and_never_guesses_on_pending() {
+    use warden_broker_proto::{GrantAccess, github_permissions::PermissionSet};
+    for (permissions, badge) in [
+        ("contents:read,checks:read", "Read-only"),
+        ("issues:write", "Can modify: issues"),
+    ] {
+        let set = PermissionSet::parse(permissions).unwrap();
+        let approval = page(&permissions_view(set.clone(), InstallationCheck::Holds));
+        let mut grant = github_grant(14, scope_of(&[(1001, REPO)]));
+        let GrantAccess::GithubToken(token) = &mut grant.access else {
+            unreachable!()
+        };
+        token.permissions = set.into();
+        for html in [approval, grants_page(&[grant])] {
+            assert!(html.contains(badge), "{html}");
+            assert!(!html.contains("Can push and merge"), "{html}");
+        }
+    }
+    let pending = pending_page(&[REPO], true);
+    assert!(!pending.contains("Can push and merge"));
+    assert!(!pending.contains("Read-only"));
+}

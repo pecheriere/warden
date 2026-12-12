@@ -160,7 +160,7 @@ impl GithubAppKey {
 
     /// The same App, with the permissions its item configures.
     #[must_use]
-    pub(super) fn with_permissions(mut self, permissions: GithubPermissionPolicy) -> Self {
+    pub(crate) fn with_permissions(mut self, permissions: GithubPermissionPolicy) -> Self {
         self.permissions = permissions;
         self
     }

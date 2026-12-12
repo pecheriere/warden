@@ -43,6 +43,13 @@ pub fn github_app_key() -> (GithubAppKey, Vec<u8>) {
     (key, RSA2048_PUBLIC_DER.to_vec())
 }
 
+/// The test App with the same permission policy for request validation
+/// and for checks that load the complete App.
+#[must_use]
+pub fn app_with_permissions(permissions: crate::policy::GithubPermissionPolicy) -> GithubAppKey {
+    github_app_key().0.with_permissions(permissions)
+}
+
 /// GitHub's `201` for a token request: the token, when it expires, the
 /// repositories it covers as `(id, full_name)`, its permissions and its
 /// `repository_selection`.

@@ -73,7 +73,7 @@ stable API for other clients. The code is in
 | `GET /pending/live` | | The pending requests' ids and seconds left, as JSON, for the page to refresh. Changes nothing. |
 | `POST /pending/{id}/open` | `{}` | Gives a pending request a new approval link, returned as `{"link"}`; the old link stops working. Approves nothing. 404 if the request is no longer pending. |
 | `POST /pending/{id}/deny` | `{}` | Denies a pending request, as `POST /approve/{token}/deny` does. Takes no passkey. 404 if the request is no longer pending. |
-| `GET /grants` | | Active grants, with a Revoke button and live activity. |
+| `GET /grants` | | Access page with live grants, automatic approval status and saved rules, including rules with no active grants. |
 | `GET /grants/live` | | The live activity, as JSON, for the page to refresh. |
 | `POST /grants/{id}/revoke` | `{}` | Revokes a grant. Takes no passkey. |
 | `POST /grants/{id}/renew` | `{}` | For an active commit signing or GitHub token grant: makes a request of its agent for the same length (for a GitHub grant, for the same repositories, noting a rename as "<new> (approved as <old>)"), and returns its approval link as `{"link"}`. If that agent already has a request of that kind waiting, gives that one a new link instead. Approves nothing and takes no passkey: the grant keeps working until the owner approves the renewal on its page. The owner can edit the duration there. 404 for any other grant, or one that has ended. |

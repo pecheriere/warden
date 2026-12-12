@@ -1,23 +1,27 @@
-//! Owner-authorized GitHub approval rules. The durable versions record what
+//! Owner-authorized approval rules. The durable versions record what
 //! the owner saw. Only the current enabled version may authorize a request.
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Row as _, SqliteConnection};
-use warden_broker_proto::github_permissions::{Level, PermissionSet};
+use warden_broker_proto::github_permissions::PermissionSet;
 use warden_broker_proto::github_token::{GrantRepository, MAX_REPOSITORIES};
 use warden_broker_proto::release::RepoName;
-use warden_broker_proto::{AgentName, Id, Window};
+use warden_broker_proto::{Access, AgentName, Id, Window};
 
 use super::github_permissions::{check_extras, extras_slot, full_set, not_allowed_text};
 use super::github_scope::{Resolution, resolution_of};
 use super::revocation::commit_with_entries;
 use super::transition::detached;
 use super::{
-    AuditOutcome, RequestError, Requests, begin, note_if_not_applied, parse, record, sha256_hex,
+    AuditOutcome, PendingView, RequestError, Requests, begin, note_if_not_applied, parse, record,
+    sha256_hex,
 };
 use crate::{audit::AuditEvent, github_app};
 
 mod issue;
+mod scope;
+
+pub(crate) use scope::{ExactDetails, ExactScope, GithubScope, RuleTarget};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -35,10 +39,7 @@ pub(crate) struct RuleInput {
 pub(crate) struct RuleScope {
     pub agent: AgentName,
     pub key_fingerprint: String,
-    pub repository: GrantRepository,
-    pub app_digest: String,
-    pub permissions: PermissionSet,
-    pub extras: Option<PermissionSet>,
+    pub target: RuleTarget,
     pub cap: Window,
     pub expires_at: Option<i64>,
 }
@@ -58,9 +59,6 @@ impl RuleScope {
                 "choose a cap up to one hour and an end date in the future",
             ));
         }
-        if !eligible(&self.permissions) || self.extras.as_ref().is_some_and(|set| !eligible(set)) {
-            return Err(refused("those GitHub permissions need individual approval"));
-        }
         Ok(())
     }
 }
@@ -76,14 +74,16 @@ pub(crate) fn page_fixture() -> (Rule, RulePlan) {
     let scope = RuleScope {
         agent: "build-agent".parse().unwrap(),
         key_fingerprint: "SHA256:AAABBBCCCDDDEEEFFFGGGHHHIIIJJJKKKLLLMMMNNNOOO".to_owned(),
-        repository: GrantRepository {
-            name: "example-owner/example-repo".parse().unwrap(),
-            id: 1001,
-        },
-        app_digest: "1".repeat(64),
-        permissions: PermissionSet::parse("contents:write,pull_requests:write,checks:read")
-            .unwrap(),
-        extras: Some(PermissionSet::parse("checks:read").unwrap()),
+        target: RuleTarget::Github(GithubScope {
+            repositories: vec![GrantRepository {
+                name: "example-owner/example-repo".parse().unwrap(),
+                id: 1001,
+            }],
+            app_digest: "1".repeat(64),
+            permissions: PermissionSet::parse("contents:write,pull_requests:write,checks:read")
+                .unwrap(),
+            extras: Some(PermissionSet::parse("checks:read").unwrap()),
+        }),
         cap: Window::M15,
         expires_at: None,
     };
@@ -129,7 +129,7 @@ impl Rule {
         Ok(Self {
             id: parse(row, "id")?,
             revision: row.try_get("revision")?,
-            scope: serde_json::from_str(&scope)?,
+            scope: RuleScope::decode(&scope)?,
             state: row.try_get("state")?,
             generation: row.try_get("generation")?,
         })
@@ -138,14 +138,6 @@ impl Rule {
 
 fn refused(message: &str) -> RequestError {
     RequestError::Rejected(message.to_owned())
-}
-
-pub(crate) fn eligible(set: &PermissionSet) -> bool {
-    set.iter().all(|permission| match permission.name() {
-        "contents" | "issues" | "pull_requests" => true,
-        "metadata" | "checks" | "actions" => permission.level() == Level::Read,
-        _ => false,
-    })
 }
 
 async fn enrolled_key(
@@ -162,6 +154,13 @@ async fn enrolled_key(
 }
 
 impl Requests {
+    /// Only an identity bound to a signing key or trusted device can own a rule.
+    pub(crate) async fn can_remember(&self, agent: &AgentName) -> Result<bool, RequestError> {
+        Ok(enrolled_key(&mut *self.pool.acquire().await?, agent)
+            .await?
+            .is_some())
+    }
+
     pub(crate) async fn automatic_grant_key_matches(
         &self,
         grant: &Id,
@@ -180,7 +179,7 @@ impl Requests {
         .await?;
         let Some(row) = row else { return Ok(true) };
         let stored: String = row.try_get("scope")?;
-        let scope: RuleScope = serde_json::from_str(&stored)?;
+        let scope = RuleScope::decode(&stored)?;
         let enrolled: Option<String> = row.try_get("enrolled")?;
         let revoked_at: Option<i64> = row.try_get("revoked_at")?;
         Ok(revoked_at.is_none()
@@ -225,30 +224,80 @@ impl Requests {
         .fetch_optional(&self.pool)
         .await?
         .ok_or(RequestError::NotFound)?;
-        Ok(serde_json::from_str(&scope)?)
+        RuleScope::decode(&scope)
     }
 
-    pub(crate) async fn prepare_rule(&self, input: &RuleInput) -> Result<RulePlan, RequestError> {
-        if input.repositories.is_empty() || input.repositories.len() > MAX_REPOSITORIES {
-            return Err(refused("choose one to ten GitHub repositories"));
-        }
-        let replacement = if let Some(id) = &input.replace {
-            if input.repositories.len() != 1 {
+    pub(crate) async fn prepare_rule(
+        &self,
+        input: &RuleInput,
+        pending: Option<&PendingView>,
+    ) -> Result<RulePlan, RequestError> {
+        let now = self.clock.now();
+        let existing = if let Some(id) = &input.replace {
+            if pending.is_some() || input.repositories.len() > 1 {
                 return Err(refused("edit one rule at a time"));
             }
-            let existing = self.automatic_rule(id).await?;
-            Some(Replacement {
-                id: existing.id,
-                generation: existing.generation,
-                revision: existing.revision,
-            })
+            Some(self.automatic_rule(id).await?)
         } else {
             None
         };
         let key_fingerprint = enrolled_key(&mut *self.pool.acquire().await?, &input.agent)
             .await?
             .ok_or_else(|| refused("choose an active key-signed agent or enrolled device"))?;
-        let now = self.clock.now();
+        if pending.is_some_and(|view| view.agent != input.agent) {
+            return Err(refused("the requesting agent changed"));
+        }
+        let targets = if !input.repositories.is_empty() {
+            self.github_targets(input, pending, now).await?
+        } else if input.extras.is_some() {
+            return Err(refused("choose at least one GitHub repository"));
+        } else if let Some(view) = pending {
+            vec![RuleTarget::Exact(ExactScope::new(
+                &view.request.access,
+                &view.destination,
+                view.release.as_ref(),
+            )?)]
+        } else if let Some(rule) = &existing {
+            // Limit-only edits preserve the exact destination. Issuance
+            // still checks current policy and marks drift for review.
+            if rule.scope.agent != input.agent {
+                return Err(refused("the requesting agent changed"));
+            }
+            vec![rule.scope.target.clone()]
+        } else {
+            return Err(refused("choose one to ten GitHub repositories"));
+        };
+        let plan = RulePlan {
+            scopes: targets
+                .into_iter()
+                .map(|target| RuleScope {
+                    agent: input.agent.clone(),
+                    key_fingerprint: key_fingerprint.clone(),
+                    target,
+                    cap: input.cap,
+                    expires_at: input.expires_at,
+                })
+                .collect(),
+            replacement: existing.map(|rule| Replacement {
+                id: rule.id,
+                generation: rule.generation,
+                revision: rule.revision,
+            }),
+        };
+        let mut conn = self.pool.acquire().await?;
+        check_plan(&mut conn, &plan, now).await?;
+        Ok(plan)
+    }
+
+    async fn github_targets(
+        &self,
+        input: &RuleInput,
+        pending: Option<&PendingView>,
+        now: i64,
+    ) -> Result<Vec<RuleTarget>, RequestError> {
+        if input.repositories.len() > MAX_REPOSITORIES {
+            return Err(refused("choose one to ten GitHub repositories"));
+        }
         let app = self.backend.github_app().await?;
         let extras = input.extras.clone().filter(|set| !set.is_only_metadata());
         if let Some(extras) = &extras {
@@ -266,37 +315,52 @@ impl Requests {
                 "the GitHub App cannot reach every repository selected",
             ));
         };
-        let scopes: Vec<_> = repositories
+        let mut repositories = repositories
             .into_iter()
-            .map(|repo| RuleScope {
-                agent: input.agent.clone(),
-                key_fingerprint: key_fingerprint.clone(),
-                repository: GrantRepository {
-                    id: repo.id,
-                    name: repo.name,
-                },
+            .map(|repo| GrantRepository {
+                id: repo.id,
+                name: repo.name,
+            })
+            .collect::<Vec<_>>();
+        if warden_broker_proto::github_token::GrantScope::repositories(repositories.clone())
+            .is_none()
+        {
+            return Err(refused("select each repository once"));
+        }
+        require_installation(self, &app, &permissions, now).await?;
+        let target = |repositories| {
+            RuleTarget::Github(GithubScope {
+                repositories,
                 app_digest: app_digest.clone(),
                 permissions: permissions.clone(),
                 extras: extras.clone(),
-                cap: input.cap,
-                expires_at: input.expires_at,
             })
-            .collect();
-        let mut ids = std::collections::HashSet::new();
-        for scope in &scopes {
-            scope.validate(now)?;
-            if !ids.insert(scope.repository.id) {
-                return Err(refused("select each repository once"));
-            }
-        }
-        require_installation(self, &app, &permissions, now).await?;
-        let mut conn = self.pool.acquire().await?;
-        let plan = RulePlan {
-            scopes,
-            replacement,
         };
-        check_plan(&mut conn, &plan, now).await?;
-        Ok(plan)
+        // A request for several repositories approves that exact set only.
+        // The separate settings form creates one rule per repository as before.
+        if let Some(view) = pending {
+            let Some(github) = &view.github else {
+                return Err(refused("the GitHub request changed"));
+            };
+            if !matches!(&view.request.access, Access::GithubToken(token)
+                if token.repositories == input.repositories && token.extra_permissions == extras)
+                || view.destination.digest() != app_digest
+                || github.permissions.full != permissions
+                || !github
+                    .resolution
+                    .scope()
+                    .is_some_and(|scope| scope.list() == repositories)
+            {
+                return Err(refused("the GitHub request changed"));
+            }
+            repositories.sort_by_key(|repo| repo.name.as_str().to_ascii_lowercase());
+            Ok(vec![target(repositories)])
+        } else {
+            Ok(repositories
+                .into_iter()
+                .map(|repo| target(vec![repo]))
+                .collect())
+        }
     }
 
     pub(crate) async fn enable_automatic_rules(
@@ -317,7 +381,7 @@ impl Requests {
         let prepared = PreparedRules::new(plan, passkey_id)?;
         let transition = "enabling automatic approval rules";
         record(&self.audit, prepared.events().collect(), transition).await?;
-        let applied: Result<Vec<Id>, RequestError> = async {
+        let applied: Result<Vec<Revoked>, RequestError> = async {
             let mut tx = begin(&self.pool).await?;
             let now = self.clock.now();
             check_plan(&mut tx, plan, now).await?;
@@ -334,9 +398,7 @@ impl Requests {
         }
         .await;
         note_if_not_applied(&self.audit, &applied, transition).await;
-        for request in applied? {
-            self.bus.publish(&request);
-        }
+        self.end_rule_activity(applied?);
         self.settle_entries().await;
         Ok(())
     }
@@ -379,14 +441,21 @@ impl Requests {
         }];
         let affected = end_rule_grants(&mut tx, id, now, &mut events).await?;
         commit_with_entries(tx, events, now).await?;
-        for request in affected {
-            self.bus.publish(&request);
-        }
+        self.end_rule_activity(affected);
         let outcome = self.settle_entries().await;
         if outcome == AuditOutcome::Missing {
             self.tell_owner_unaudited(format!("Stopping automatic approval rule {id}"));
         }
         Ok(outcome)
+    }
+
+    // Signal running work immediately after commit, before waiting on audit.
+    fn end_rule_activity(&self, affected: Vec<Revoked>) {
+        for revoked in affected {
+            self.sessions.revoke_grant(&revoked.grant);
+            self.proxy_calls.revoke_grant(&revoked.grant);
+            self.bus.publish(&revoked.request);
+        }
     }
 
     async fn mark_rule_for_review(&self, rule: Rule) -> Result<(), RequestError> {
@@ -444,14 +513,15 @@ async fn check_plan(
         if enrolled_key(conn, &scope.agent).await?.as_ref() != Some(&scope.key_fingerprint) {
             return Err(RequestError::AgentRevoked);
         }
+        let (slot, extras) = scope.target.slot()?;
         let other: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM automatic_rules
              WHERE agent = ? AND repository = ? AND extras = ? AND state != 'deleted'
              AND id != ?)",
         )
         .bind(scope.agent.as_str())
-        .bind(scope.repository.name.as_str())
-        .bind(extras_slot(scope.extras.as_ref()))
+        .bind(slot)
+        .bind(extras)
         .bind(
             plan.replacement
                 .as_ref()
@@ -460,9 +530,7 @@ async fn check_plan(
         .fetch_one(&mut *conn)
         .await?;
         if other {
-            return Err(refused(
-                "a rule already covers that agent, repository and set of extras",
-            ));
+            return Err(refused("a rule already covers that agent and access"));
         }
     }
     Ok(())
@@ -488,6 +556,30 @@ impl<'a> PreparedRules<'a> {
             writes: prepare_writes(plan, passkey_id)?,
             passkey_id,
         })
+    }
+
+    pub(super) async fn link_grant(
+        &self,
+        conn: &mut SqliteConnection,
+        request_id: &Id,
+        grant_id: &Id,
+    ) -> Result<(), RequestError> {
+        let [write] = self.writes.as_slice() else {
+            return Err(RequestError::Internal(
+                "approval requires one matching rule",
+            ));
+        };
+        sqlx::query(
+            "INSERT INTO automatic_decisions (request_id,rule_id,revision,grant_id,reused)
+             VALUES (?, ?, ?, ?, 0)",
+        )
+        .bind(request_id.as_str())
+        .bind(write.id.as_str())
+        .bind(write.revision)
+        .bind(grant_id.as_str())
+        .execute(conn)
+        .await?;
+        Ok(())
     }
 
     pub(super) fn events(&self) -> impl Iterator<Item = AuditEvent> + '_ {
@@ -543,7 +635,7 @@ async fn store_versions(
     now: i64,
 ) -> Result<(), RequestError> {
     for (scope, write) in plan.scopes.iter().zip(prepared) {
-        let extras = extras_slot(scope.extras.as_ref());
+        let (slot, extras) = scope.target.slot()?;
         sqlx::query(
             "INSERT INTO automatic_rules (id, agent, repository, extras, revision, generation, state)
              VALUES (?, ?, ?, ?, ?, 1, 'enabled')
@@ -553,7 +645,7 @@ async fn store_versions(
         )
         .bind(write.id.as_str())
         .bind(scope.agent.as_str())
-        .bind(scope.repository.name.as_str())
+        .bind(slot)
         .bind(extras)
         .bind(write.revision)
         .execute(&mut *conn)
@@ -573,12 +665,17 @@ async fn store_versions(
     Ok(())
 }
 
+struct Revoked {
+    grant: Id,
+    request: Id,
+}
+
 async fn end_rule_grants(
     conn: &mut SqliteConnection,
     id: &Id,
     now: i64,
     events: &mut Vec<AuditEvent>,
-) -> Result<Vec<Id>, RequestError> {
+) -> Result<Vec<Revoked>, RequestError> {
     let rows = sqlx::query(
         "UPDATE grants SET revoked_at = ?, revoked_by = 'automatic approval rule stopped'
          WHERE revoked_at IS NULL AND not_after > ?
@@ -597,11 +694,12 @@ async fn end_rule_grants(
             .bind(request.as_str())
             .execute(&mut *conn)
             .await?;
+        let grant: Id = parse(&row, "id")?;
         events.push(AuditEvent::GrantRevoked {
-            grant_id: parse(&row, "id")?,
+            grant_id: grant.clone(),
             by: "automatic approval rule stopped".to_owned(),
         });
-        affected.push(request);
+        affected.push(Revoked { grant, request });
     }
     Ok(affected)
 }

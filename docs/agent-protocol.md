@@ -708,9 +708,9 @@ who missed the notification finds the request on the Pending page of the approva
 UI until it expires, and nothing about the request changes for you if they open it
 there: same id, same fingerprint, same expiry.
 
-A GitHub request answered by an [automatic approval rule](github-app.md#automatic-approvals)
+A request of any kind answered by an [automatic approval rule](github-app.md#automatic-approvals)
 adds `"automatic":"granted"` for a fresh grant or `"automatic":"reused"` for an
-equivalent grant that is already live. It returns the fingerprint of the request
+equivalent GitHub, commit signing or release grant that is already live. It returns the fingerprint of the request
 as submitted. A reused grant has `"created":false`. Read the approved grant and
 actual expiry from the status endpoint. Neither result sends an approval prompt.
 

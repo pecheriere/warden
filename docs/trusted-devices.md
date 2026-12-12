@@ -98,7 +98,11 @@ path. Broader requests follow the normal approval path. The daily limit is
 per grant and resets with a new grant. Enforce any aggregate quota upstream.
 Only grant access to responses that are safe even under repeated requests.
 
-Pausing a GitHub rule stops that rule. Revoking a grant ends only that grant.
+**Always approve** can remember any requested permission for this device.
+Every process on the device shares it. The Access page lists operator-approved
+GETs separately. A matching operator GET takes precedence and keeps its exact
+URL restrictions. Removing a passkey rule leaves those GETs in place.
+Revoking a grant ends only that grant.
 To end all standing access, revoke the agent on the broker with
 `warden-server agent revoke build-agent` and remove its tailnet grant.
 To change the fixed GET list, revoke and enrol under a fresh name.

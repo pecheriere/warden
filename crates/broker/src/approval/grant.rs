@@ -26,57 +26,64 @@ pub(super) async fn build_grant(
     window: Window,
     now: i64,
 ) -> Result<GrantView, Box<Response>> {
-    let relay = state.requests.relay();
-    Ok(match &view.destination {
+    let ca = if matches!(&view.destination, Destination::Ssh(target) if target.mode != SshMode::Relay)
+    {
+        Some(
+            state
+                .backend
+                .ssh_ca()
+                .await
+                .map_err(|e| Box::new(backend_unavailable(&e)))?,
+        )
+    } else {
+        None
+    };
+    if matches!(&view.destination, Destination::Ssh(target) if target.mode == SshMode::Relay)
+        && state.requests.relay().is_none()
+    {
+        return Err(Box::new(json_error(
+            StatusCode::CONFLICT,
+            RELAY_NOT_CONFIGURED,
+        )));
+    }
+    checked_grant(view, state.requests.relay(), ca.as_ref(), window, now)
+        .map_err(|(context, cause)| Box::new(internal(context, &cause)))
+}
+
+/// Build the same grant for individual decisions and rule matches.
+pub(crate) fn checked_grant(
+    view: &PendingView,
+    relay: Option<&RelayEndpoint>,
+    ca: Option<&CaKey>,
+    window: Window,
+    now: i64,
+) -> Result<GrantView, GrantFailure> {
+    match &view.destination {
         Destination::Ssh(target) if target.mode == SshMode::Relay => {
-            // `check_policy` already refused a relay target without a relay.
-            let Some(relay) = relay else {
-                return Err(Box::new(json_error(
-                    StatusCode::CONFLICT,
-                    RELAY_NOT_CONFIGURED,
-                )));
-            };
-            match relay_grant(view, relay, window, now) {
-                Ok(grant) => grant,
-                Err((context, cause)) => return Err(Box::new(internal(context, &cause))),
-            }
+            let relay = relay.ok_or(("relay configuration", RELAY_NOT_CONFIGURED.to_owned()))?;
+            relay_grant(view, relay, window, now)
         }
         Destination::Ssh(target) => {
-            let ca = match state.backend.ssh_ca().await {
-                Ok(ca) => ca,
-                Err(e) => return Err(Box::new(backend_unavailable(&e))),
-            };
-            match ssh_grant(view, target, &ca, window, now) {
-                Ok(grant) => grant,
-                Err((context, cause)) => return Err(Box::new(internal(context, &cause))),
-            }
+            let ca = ca.ok_or(("SSH CA", "missing certificate authority".to_owned()))?;
+            ssh_grant(view, target, ca, window, now)
         }
-        Destination::Api(policy) => match api_grant(&view.request, policy, window, now) {
-            Ok(grant) => grant,
-            Err((context, cause)) => return Err(Box::new(internal(context, &cause))),
-        },
-        Destination::CommitSigning(policy) => match validity(window, now) {
-            Ok((not_before, not_after)) => GrantView {
+        Destination::Api(policy) => api_grant(&view.request, policy, window, now),
+        Destination::CommitSigning(policy) => {
+            let (not_before, not_after) = validity(window, now)?;
+            Ok(GrantView {
                 grant_id: Id::random(),
                 not_before,
                 not_after,
                 access: GrantAccess::CommitSigning(policy.grant()),
-            },
-            Err((context, cause)) => return Err(Box::new(internal(context, &cause))),
-        },
-        Destination::GithubToken(policy) => match github_token::grant(view, policy, window, now) {
-            Ok(grant) => grant,
-            Err((context, cause)) => return Err(Box::new(internal(context, &cause))),
-        },
-        Destination::Release(policy) => match release::grant(view, policy, window, now) {
-            Ok(grant) => grant,
-            Err((context, cause)) => return Err(Box::new(internal(context, &cause))),
-        },
-    })
+            })
+        }
+        Destination::GithubToken(policy) => github_token::grant(view, policy, window, now),
+        Destination::Release(policy) => release::grant(view, policy, window, now),
+    }
 }
 
 /// A failed grant-building step and its cause.
-pub(super) type GrantFailure = (&'static str, String);
+pub(crate) type GrantFailure = (&'static str, String);
 
 /// Validity of a grant approved at `now` for `window`: `(now, now + window)`.
 pub(super) fn validity(window: Window, now: i64) -> Result<(i64, i64), GrantFailure> {

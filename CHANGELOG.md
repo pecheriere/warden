@@ -14,6 +14,15 @@ All notable changes to this project are recorded here. The format follows
   Migration 0015 adds device identities and read permissions. Existing
   agents and approvals keep their current behaviour.
 
+### Changed
+
+- The mobile approval page shows the permission and reason first. Access
+  brings live grants and saved rules together, with separate actions to
+  revoke a grant or remove a rule and revoke its grants.
+- **Always approve** can remember exact SSH, API, commit signing, GitHub
+  and release requests for key-signed agents or trusted devices. Rules survive grant expiry
+  and revocation. A release rule stays bound to one version and commit.
+
 ## [0.20.0] - 2026-12-11
 
 ### Added

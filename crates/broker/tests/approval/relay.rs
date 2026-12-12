@@ -177,10 +177,13 @@ async fn relay_page_says_via_relay() {
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let html = &page.body;
     assert!(html.contains(created.fingerprint.as_str()), "{html}");
+    let (visible, details) = html
+        .split_once("<summary>Technical details</summary>")
+        .unwrap();
+    assert!(visible.contains("via the warden relay"), "{html}");
+    assert!(!visible.contains(NAS_HOST), "{html}");
     assert!(
-        html.contains(&format!(
-            "<code>ssh backup@nas ({NAS_HOST}:22)</code> via the warden relay"
-        )),
+        details.contains(&format!("<code>ssh backup@nas ({NAS_HOST}:22)</code>")),
         "{html}"
     );
 

@@ -193,7 +193,7 @@ fn grants_page_lists_steps() {
 fn release_grant_has_no_renew() {
     let list = release_grants(HALFWAY);
     let html = grants(&list, &idle(&list), &LinkHosts::default(), NOW, 0).into_string();
-    assert!(html.contains(">Revoke</button>"), "{html}");
+    assert!(html.contains(">Revoke grant</button>"), "{html}");
     assert!(!html.contains("Renew"), "{html}");
     assert!(!html.contains(r#"class="renew""#), "{html}");
 }

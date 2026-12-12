@@ -50,25 +50,31 @@ fn card(entry: &PendingEntry, hosts: &LinkHosts, now: i64) -> Markup {
     let remaining = (entry.expires_at - now).max(0);
     html! {
         section.card.pending data-request=(entry.id) {
-            div.field {
-                span.label { "Requested by" }
-                h2.who #(who) { bdi { (entry.agent) } }
+            h2.who #(who) {
+                bdi { (entry.agent) }
+                @if let Access::Ssh { target, .. } = &entry.request.access {
+                    " → " bdi { (target) }
+                }
             }
             div.field.tight {
-                span.label { "Access" }
                 @match &entry.destination {
                     Some(destination) => (destination_access(&entry.agent, &entry.request, destination, None)),
                     None => (stored_access(entry)),
                 }
             }
-            div.field {
-                span.label { "Goal" }
-                span { bdi { (entry.request.goal) } }
+            div.field.reason {
+                span { "Agent’s reason" }
+                bdi { (entry.request.goal) }
             }
-            // Above the meta line, so that the link is not next to the buttons.
-            (stated_fields(&entry.request, hosts))
-            div.meta {
+            details.disclosure {
+                summary { "Request details" }
+                (stated_fields(&entry.request, hosts))
+                @if let Some(destination) = &entry.destination {
+                    (super::connection_details(&entry.request, destination))
+                }
                 span #(fingerprint) { "Fingerprint " (fingerprint_forms(&entry.fingerprint)) }
+            }
+            div.meta {
                 span { "Asks for " (window_words(entry.request.window)) }
                 span {
                     "Expires " (clock(entry.expires_at)) " "
@@ -79,10 +85,10 @@ fn card(entry: &PendingEntry, hosts: &LinkHosts, now: i64) -> Markup {
                 }
             }
             div.btns {
-                button.btn.approve type="button" aria-describedby=(described_by) {
-                    (icon(20, "2.2", &key_icon())) " Approve…"
-                }
                 button.btn.deny type="button" aria-describedby=(described_by) { "Deny" }
+                button.btn.approve type="button" aria-describedby=(described_by) {
+                    (icon(20, "2.2", &key_icon())) " Review"
+                }
             }
         }
     }
@@ -116,8 +122,7 @@ pub fn pending(entries: &[PendingEntry], hosts: &LinkHosts, now: i64) -> Markup 
         main.wide data-pending="list" {
             h1 { "Pending requests" }
             p.lead {
-                "Approve… opens the request's approval page on a new link. "
-                "The link in its notification then stops working."
+                "Review replaces the link in the notification."
             }
             (notices())
             @for entry in entries { (card(entry, hosts, now)) }

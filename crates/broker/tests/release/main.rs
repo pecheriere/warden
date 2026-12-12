@@ -12,6 +12,7 @@ use warden_broker_proto::release::RepoName;
 
 mod approve;
 mod audit_first;
+mod automatic;
 mod manifest;
 mod publish;
 mod publish_changed;

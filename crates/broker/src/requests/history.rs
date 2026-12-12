@@ -95,7 +95,8 @@ const SELECT_HISTORY: &str = "
            CASE WHEN f.request_id IS NOT NULL THEN 'refused'
                 WHEN g.id IS NOT NULL AND g.revoked_at IS NOT NULL THEN 'revoked'
                 ELSE r.status END AS outcome,
-           d.rule_id, d.revision, d.reused, f.reason, g.id AS grant_id, g.request_id AS grant_request, g.window_secs,
+           CASE WHEN r.approval_token_hash LIKE 'automatic:%' THEN d.rule_id END AS rule_id,
+           d.revision, d.reused, f.reason, g.id AS grant_id, g.request_id AS grant_request, g.window_secs,
            g.not_after, g.revoked_at, g.revoked_by,
            json_extract(g.view, '$.access.permissions') AS permissions
     FROM requests r
@@ -109,7 +110,7 @@ const SELECT_HISTORY: &str = "
       AND (?4 IS NULL OR (r.created_at, r.id) < (?4, ?5))
       AND CASE ?6
         WHEN '' THEN 1
-        WHEN 'automatic' THEN r.device_read OR (d.rule_id IS NOT NULL AND NOT d.reused)
+        WHEN 'automatic' THEN r.device_read OR (d.rule_id IS NOT NULL AND NOT d.reused AND r.approval_token_hash LIKE 'automatic:%')
         WHEN 'reused' THEN d.reused
         WHEN 'expired' THEN r.status = 'expired' OR (g.revoked_at IS NULL AND g.not_after <= ?7)
         WHEN 'approved' THEN r.status IN ('approved', 'revoked') AND g.id IS NOT NULL

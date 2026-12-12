@@ -1,12 +1,12 @@
-//! The owner reviews exact permissions before a passkey enables a rule.
-
+//! Passkey-bound review and management of remembered permissions.
 use maud::{Markup, html};
-use warden_broker_proto::{Id, Window};
+use warden_broker_proto::github_permissions::PermissionSet;
+use warden_broker_proto::{Access, Id, Window};
 
 use super::{Nav, layout, utc_parts, window_words};
 use crate::agents::AgentInfo;
-use crate::requests::PendingView;
-use crate::requests::automatic::{Rule, RulePlan, RuleScope};
+use crate::requests::automatic::{ExactDetails, Rule, RulePlan, RuleScope, RuleTarget};
+use crate::requests::{Destination, PendingView};
 
 pub(in crate::approval) fn page(
     rules: &[Rule],
@@ -18,85 +18,155 @@ pub(in crate::approval) fn page(
     let content = html! {
         main.wide {
             h1 { "Automatic approvals" }
-            p.lead { "An enabled rule can issue a new grant whenever the agent asks for the reviewed access." }
+            a href="/grants" { "Back to Access" }
             details.card.rule-config open[edit.is_some() || rules.is_empty()] {
-                summary { @if edit.is_some() { "Review changes to rule" } @else { "Add a rule" } }
+                summary { @if edit.is_some() { "Edit limits" } @else { "Add a GitHub rule" } }
                 form.rule-form action="/automatic/review" method="get" {
                     @if let Some(rule) = edit {
+                        (permission(&rule.scope))
                         input type="hidden" name="replace" value=(rule.id);
-                    }
-                    label.label for="rule-agent" { "Key-signed agent or device" }
-                    select #rule-agent name="agent" required {
-                        @for agent in agents.iter().filter(|agent| agent.revoked_at.is_none() && agent.fingerprint.is_some()) {
-                            option value=(agent.name) selected[scope.is_some_and(|scope| scope.agent == agent.name)] { (agent.name) }
+                        input type="hidden" name="agent" value=(rule.scope.agent);
+                        input type="hidden" name="repositories" value="";
+                        input type="hidden" name="extras" value="";
+                    } @else {
+                        label.label for="rule-agent" { "Key-signed agent or device" }
+                        select #rule-agent name="agent" required {
+                            @for agent in agents.iter().filter(|agent| agent.revoked_at.is_none() && agent.fingerprint.is_some()) {
+                                option value=(agent.name) { (agent.name) }
+                            }
                         }
+                        label.label for="rule-repositories" { "Repositories" }
+                        input #rule-repositories name="repositories" type="text" required placeholder="owner/repo" spellcheck="false" autocapitalize="off";
+                        p.detail { "One rule per repository, up to ten." }
+                        label.label for="rule-extras" { "Extra GitHub permissions" }
+                        input #rule-extras name="extras" type="text" placeholder="checks:read,actions:read" spellcheck="false" autocapitalize="off";
                     }
-                    label.label for="rule-repositories" { "Repositories" }
-                    input #rule-repositories name="repositories" type="text" required
-                        value=(scope.map_or("", |scope| scope.repository.name.as_str()))
-                        placeholder="owner/repo" spellcheck="false" autocapitalize="off";
-                    p.detail { "Separate up to ten repositories with commas." }
-                    label.label for="rule-extras" { "Extra GitHub permissions" }
-                    input #rule-extras name="extras" type="text"
-                        value=(scope.and_then(|scope| scope.extras.as_ref()).map_or_else(String::new, ToString::to_string))
-                        placeholder="checks:read,actions:read" spellcheck="false" autocapitalize="off";
                     (limits(scope.map_or(Window::M15, |scope| scope.cap), scope.and_then(|scope| scope.expires_at)))
                     button.btn.ghost type="submit" { "Review rule" }
                 }
             }
-            @for rule in rules {
-                section.card.rule-card {
-                    h2 { code { (rule.scope.repository.name) } }
-                    span.chip {
-                        @if rule.state == "paused" { "Paused" }
-                        @else if rule.state == "needs_review" { "Needs review" }
-                        @else if rule.scope.expires_at.is_some_and(|end| end <= now) { "Expired" }
-                        @else { "Enabled" }
-                    }
-                    (scope_details(&rule.scope))
-                    div.btns {
-                        a.btn.ghost href=(format!("/automatic?edit={}", rule.id)) {
-                            @if rule.state == "paused" || rule.state == "needs_review" { "Review and enable" } @else { "Edit rule" }
-                        }
-                        @if rule.state == "enabled" {
-                            button.btn.deny type="button" data-stop-rule=(format!("/automatic/{}/pause", rule.id)) {
-                                "Pause rule and revoke"
-                            }
-                        }
-                        a.btn.ghost href=(format!("/history?rule={}", rule.id)) { "View history" }
-                        button.btn.deny type="button" data-stop-rule=(format!("/automatic/{}/delete", rule.id)) {
-                            "Delete rule"
-                        }
-                    }
-                }
-            }
+            @if edit.is_none() { (cards(rules, now)) }
             p.result #result role="status" {}
         }
     };
     layout("Automatic approvals", Some(Nav::Automatic), true, &content)
 }
 
+pub(in crate::approval) fn saved(rules: &[Rule], now: i64) -> Markup {
+    html! {
+        @if rules.is_empty() {
+            p.detail { "No saved rules." }
+        } @else {
+            (cards(rules, now))
+            p.detail { "Revoking a grant leaves its rule in place." }
+        }
+        a.btn.ghost href="/automatic" { "Manage automatic approvals" }
+    }
+}
+
+pub(in crate::approval) fn with_device_reads(
+    saved: &Markup,
+    reads: &[(String, String, String)],
+) -> Markup {
+    html! {
+        (saved)
+        @if !reads.is_empty() {
+            h2 { "Operator-approved GETs" }
+            p.detail { "These exact URLs are set on the broker. Removing a saved rule leaves them in place." }
+            @for (agent, secret, url) in reads {
+                section.card {
+                    strong { bdi { (agent) } " · " bdi { (secret) } }
+                    p { "GET " code { bdi { (url) } } }
+                }
+            }
+        }
+    }
+}
+
+fn cards(rules: &[Rule], now: i64) -> Markup {
+    html! {
+        @for rule in rules {
+            @let enabled = rule.state == "enabled" && rule.scope.expires_at.is_none_or(|end| end > now);
+            section.card.rule-card {
+                @if !enabled {
+                    span.chip {
+                        @match rule.state.as_str() {
+                            "paused" => "Paused",
+                            "enabled" => "Expired",
+                            _ => "Needs review",
+                        }
+                    }
+                }
+                (permission(&rule.scope))
+                (duration(&rule.scope))
+                div.btns {
+                    a.btn.ghost href=(format!("/automatic?edit={}", rule.id)) {
+                        @if enabled { "Edit rule" } @else { "Review and enable" }
+                    }
+                    button.btn.deny type="button" data-remove-rule=(rule.id) { "Remove rule" }
+                }
+                details {
+                    summary { "Rule details" }
+                    (identity(&rule.scope))
+                    a.btn.ghost href=(format!("/history?rule={}", rule.id)) { "View history" }
+                    @if enabled {
+                        button.btn.deny type="button" data-stop-rule=(format!("/automatic/{}/pause", rule.id)) {
+                            "Pause rule and revoke"
+                        }
+                    }
+                }
+                dialog.rule-confirm data-rule=(rule.id) aria-labelledby=(format!("remove-{}", rule.id)) {
+                    h2 id=(format!("remove-{}", rule.id)) { "Remove this rule?" }
+                    (permission(&rule.scope))
+                    p { "This revokes all active grants from this rule. Future requests need approval."
+                        @if rule.scope.key_fingerprint.starts_with("device:") {
+                            " Separate device GETs enabled by the operator stay available."
+                        } }
+                    button.btn.deny type="button" data-stop-rule=(format!("/automatic/{}/delete", rule.id)) {
+                        "Remove rule and revoke grants"
+                    }
+                    form method="dialog" { button.btn.ghost { "Cancel" } }
+                    p.result role="status" {}
+                }
+            }
+        }
+    }
+}
+
 pub(in crate::approval) fn review(
     plan: &RulePlan,
     digest: &str,
     input: &str,
-    approval: Option<(Window, &PendingView)>,
+    approval: Option<(Window, &PendingView, &str)>,
 ) -> Markup {
     let content = html! {
-        main.wide {
-            h1 { "Review automatic approval" }
-            @if let Some((window, view)) = approval {
+        main.review {
+            h1 { "Always approve this access?" }
+            @for scope in &plan.scopes {
                 section.card.rule-review {
-                    h2 { "Current request" }
-                    p { bdi { (view.request.goal) } }
-                    p { "Approve this request for " (window_words(window)) "." }
-                    p { "Fingerprint " code { (view.fingerprint.words()) } }
-                    @if let Some(github) = &view.github {
-                        @for replacement in &github.replaces {
-                            p { "Ends grant " code { (replacement.grant_id) } "." }
-                        }
+                    (permission(scope))
+                    (duration(scope))
+                    details {
+                        summary { "Technical details" }
+                        (identity(scope))
                     }
-                    @if let [scope] = plan.scopes.as_slice() {
+                }
+            }
+            @if let Some((window, view, _)) = approval {
+                p { "Approve this request for " strong { (window_words(window)) } "." }
+                p.detail { "Reason from " bdi { (view.agent) } }
+                p { bdi { (view.request.goal) } }
+                @if let Some(github) = &view.github {
+                    @for replacement in &github.replaces {
+                        p { "Ends grant " code { (replacement.grant_id) } "." }
+                    }
+                }
+                @if let (Destination::Release(policy), Some(facts)) = (&view.destination, &view.release) {
+                    (super::release::facts(&view.request, policy, facts))
+                }
+                @if let [scope] = plan.scopes.as_slice() {
+                    details.card.rule-config {
+                        summary { "Change future limits" }
                         form.rule-form action="" method="get" {
                             input type="hidden" name="window" value=(window);
                             (limits(scope.cap, scope.expires_at))
@@ -104,19 +174,23 @@ pub(in crate::approval) fn review(
                         }
                     }
                 }
-            }
-            @for scope in &plan.scopes {
-                section.card.rule-review {
-                    h2 { code { (scope.repository.name) } }
-                    (scope_details(scope))
-                    p.detail { "GitHub repository ID " (scope.repository.id) }
+                section.fp {
+                    span.label { "Match with the agent" }
+                    code.fingerprint { (view.fingerprint.words()) }
                 }
             }
-            p { "The agent can ask again after a grant ends. GitHub tokens already issued can last an hour from minting." }
-            button.btn.approve #enable-rule type="button" data-input=(input) data-digest=(digest) {
-                @if approval.is_some() { "Approve request and enable rule" } @else { "Enable with passkey" }
+            p.detail { "Matching requests are approved even if the reason changes or the agent revokes a grant." }
+            div.actions {
+                button.btn.approve #enable-rule type="button" data-input=(input) data-digest=(digest) {
+                    @if approval.is_some() { "Approve and save rule" } @else { "Enable with passkey" }
+                }
+                @if let Some((_, _, token)) = approval {
+                    a.btn.ghost href=(format!("/approve/{token}")) { "Back" }
+                } @else {
+                    a.btn.ghost href="/grants" { "Cancel" }
+                }
+                p.result #result role="status" {}
             }
-            p.result #result role="status" {}
         }
     };
     layout(
@@ -129,36 +203,79 @@ pub(in crate::approval) fn review(
 
 fn limits(cap: Window, expires_at: Option<i64>) -> Markup {
     html! {
-        label.label for="rule-cap" { "Maximum grant duration" }
-        input #rule-cap name="cap" type="text" value=(cap) required
-            spellcheck="false" autocapitalize="off";
-        label.label for="rule-end" { "Rule end date (optional)" }
+        label.label for="rule-cap" { "Max per grant (up to 1 hour)" }
+        input #rule-cap name="cap" type="text" value=(cap) required spellcheck="false" autocapitalize="off";
+        label.label for="rule-end" { "End date (optional)" }
         input #rule-end type="datetime-local" data-end=[expires_at];
         input type="hidden" name="expires_at" disabled;
     }
 }
 
-fn scope_details(scope: &RuleScope) -> Markup {
+fn duration(scope: &RuleScope) -> Markup {
     html! {
-        div.field {
-            span.label { "Agent" }
-            span { bdi { (scope.agent) } }
-            code.detail { (scope.key_fingerprint) }
+        p.detail {
+            "Up to " (window_words(scope.cap)) " each time · "
+            @if let Some(expires) = scope.expires_at {
+                @let (date, time) = utc_parts(expires);
+                "Until " (date) " " (time)
+            } @else { "Until paused or removed" }
         }
-        div.field {
-            span.label { "GitHub permissions" }
-            span.permissions {
-                @for permission in scope.permissions.iter() {
-                    code.perm { (permission) }
-                }
-            }
+    }
+}
+
+fn identity(scope: &RuleScope) -> Markup {
+    html! {
+        @if let RuleTarget::Exact(exact) = &scope.target
+            && let ExactDetails::Ssh { host, port, .. } = &exact.details {
+            p.detail { "Server " code { (host) ":" (port) } }
         }
-        p { "Each grant lasts up to " (window_words(scope.cap)) "." }
-        @if let Some(expires) = scope.expires_at {
-            @let (date, time) = utc_parts(expires);
-            p { "Automatic approval ends " (date) " " (time) "." }
-        } @else {
-            p { "Rule stays on until paused." }
+        p.detail { "Identity " code { (scope.key_fingerprint) } }
+        @if let RuleTarget::Github(github) = &scope.target {
+            @for repo in &github.repositories { p.detail { (repo.name) " · ID " (repo.id) } }
+        }
+    }
+}
+
+fn permission(scope: &RuleScope) -> Markup {
+    html! {
+        h2 { bdi { (scope.agent) } }
+        @if scope.key_fingerprint.starts_with("device:") {
+            p.detail { "Any process on this enrolled device can request this access." }
+        }
+        @match &scope.target {
+            RuleTarget::Github(github) => {
+                @for repo in &github.repositories { div { strong { bdi { (repo.name) } } } }
+                @let extras = github.extras.as_ref().map_or_else(Vec::new, |set| set.extras_beyond(&PermissionSet::metadata_only()).iter().collect());
+                (super::github_token::permissions(&github.permissions, &extras, "beyond the default"))
+                p.detail { "Issued GitHub tokens may last up to an hour after minting." }
+            },
+            RuleTarget::Exact(exact) => @match (&exact.access, &exact.details) {
+                (Access::Ssh { user, target, .. }, ExactDetails::Ssh { relay, .. }) => {
+                    p { "Run commands on " strong { (target) } " as " strong { (user) } " via SSH" }
+                    (super::can_modify_badge("files and services"))
+                    @if *relay {
+                        p.detail { "Revocation closes relay sessions." }
+                    } @else {
+                        p.detail { "Issued certificates work until expiry. Direct sessions may stay open." }
+                    }
+                },
+                (Access::Api { .. }, ExactDetails::Api(api)) => {
+                    (super::api_access(api))
+                    @match crate::policy::ApiScope::try_from(api) {
+                        Ok(scope) => (super::modify_line(&scope)),
+                        Err(_) => (super::can_modify_badge("unverified scope")),
+                    }
+                },
+                (Access::CommitSigning {}, ExactDetails::CommitSigning(key)) =>
+                    (super::commit_signing::access(&key.key_fingerprint)),
+                (Access::Release { repository, tag, commit }, ExactDetails::Release { manifest, publish, tag_in_place, .. }) => {
+                    p { "Release " (repository) " " (tag) " at " code { (commit) } }
+                    @if !tag_in_place { p { "Sign and create the tag." } }
+                    @if let Some(name) = manifest { p { "Sign " (name) "." } }
+                    @if *publish { p { "Publish the draft." } }
+                },
+                _ => "Unrecognized permission",
+            },
         }
     }
 }
@@ -168,9 +285,9 @@ pub(in crate::approval) fn version(id: &Id, revision: i64, scope: &RuleScope) ->
         main.wide {
             h1 { "Automatic approval rule version " (revision) }
             section.card.rule-review {
-                h2 { code { (scope.repository.name) } }
-                (scope_details(scope))
-                p.detail { "GitHub repository ID " (scope.repository.id) }
+                (permission(scope))
+                (duration(scope))
+                (identity(scope))
                 a href=(format!("/history?rule={id}")) { "View rule history" }
             }
         }

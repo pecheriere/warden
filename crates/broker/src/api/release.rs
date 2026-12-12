@@ -62,10 +62,12 @@ pub(super) struct Ready {
 pub(super) async fn tag(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
+    identity: Option<axum::Extension<crate::identity::RuleIdentity>>,
     body: Result<ApiJson<ReleaseTarget>, Failure>,
 ) -> Result<Json<TagResponse>, Failure> {
     let body = body.map(|ApiJson(target)| target);
-    tokio::spawn(audited(state, agent, body))
+    let key = identity.map(|axum::Extension(id)| id.0);
+    tokio::spawn(audited(state, agent, key, body))
         .await
         .map_err(|_| Failure::Request(RequestError::Internal("release step task failed")))?
         .map(Json)
@@ -74,10 +76,11 @@ pub(super) async fn tag(
 async fn audited(
     state: AppState,
     agent: AgentName,
+    key: Option<String>,
     body: Result<ReleaseTarget, Failure>,
 ) -> Result<TagResponse, Failure> {
     let mut grant_id = None;
-    let result = create_tag(&state, &agent, body, &mut grant_id).await;
+    let result = create_tag(&state, &agent, key.as_deref(), body, &mut grant_id).await;
     if let Err(failure) = &result {
         record_refusal(&state, &agent, ReleaseStep::Tag, grant_id, failure).await;
     }
@@ -105,6 +108,7 @@ pub(super) async fn record_refusal(
 pub(super) async fn prepare(
     state: &AppState,
     agent: &AgentName,
+    authenticated_key: Option<&str>,
     target: Result<ReleaseTarget, Failure>,
     step: ReleaseStep,
     seen: &mut Option<Id>,
@@ -121,6 +125,13 @@ pub(super) async fn prepare(
         .await?
         .ok_or_else(|| refused(StatusCode::FORBIDDEN, NO_ACTIVE_GRANT))?;
     *seen = Some(release.grant_id().clone());
+    if !state
+        .requests
+        .automatic_grant_key_matches(release.grant_id(), agent, authenticated_key)
+        .await?
+    {
+        return Err(refused(StatusCode::FORBIDDEN, NO_ACTIVE_GRANT));
+    }
     if !step.covered_by(&release.grant().steps) {
         return Err(refused(StatusCode::CONFLICT, STEP_NOT_IN_GRANT));
     }
@@ -224,11 +235,13 @@ pub(super) fn github_failed(agent: &AgentName, step: ReleaseStep, e: &GithubErro
 async fn create_tag(
     state: &AppState,
     agent: &AgentName,
+    authenticated_key: Option<&str>,
     body: Result<ReleaseTarget, Failure>,
     seen: &mut Option<Id>,
 ) -> Result<TagResponse, Failure> {
     let step = ReleaseStep::Tag;
-    let (target, Ready { release, key, app }) = prepare(state, agent, body, step, seen).await?;
+    let (target, Ready { release, key, app }) =
+        prepare(state, agent, authenticated_key, body, step, seen).await?;
     let grant = release.grant();
     let now = state.clock.now();
 

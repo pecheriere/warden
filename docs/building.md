@@ -46,6 +46,10 @@ docker buildx build -t warden:dev --load .
 
 ## Test
 
+For approval changes, run `scripts/screenshot-pages.sh <out-dir>` and
+`scripts/playwright-run.sh scripts/check-grants-live.py <out-dir>`.
+Include the saved rules and passkey review in the mobile layout checks.
+
 CI runs the tests with [cargo-nextest](https://nexte.st/), which
 `.config/nextest.toml` configures to list every failure, and the doctests
 separately because nextest does not run them:

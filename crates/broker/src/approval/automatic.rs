@@ -15,7 +15,7 @@ use super::{
     pages, passkey_error, request_error,
 };
 use crate::AppState;
-use crate::requests::automatic::{RuleInput, RulePlan, eligible};
+use crate::requests::automatic::{RuleInput, RulePlan};
 use crate::requests::{AuditOutcome, PendingView, RequestError, sha256_hex};
 
 #[derive(Deserialize, Default)]
@@ -73,14 +73,6 @@ struct Review {
     plan: RulePlan,
     pending: Option<PendingView>,
     digest: String,
-}
-
-pub(super) fn rule_offered(view: &PendingView) -> bool {
-    matches!(&view.request.access, Access::GithubToken(token) if token.repositories.len() == 1)
-        && view
-            .github
-            .as_ref()
-            .is_some_and(|github| eligible(&github.permissions.full))
 }
 
 pub(super) async fn page(State(state): State<AppState>, Query(form): Query<Settings>) -> Response {
@@ -162,10 +154,7 @@ pub(super) async fn for_request(
         Err(e) => return request_error(&e),
     };
     let window = form.window.unwrap_or(view.request.window);
-    let rule = match rule_from_request(&view, form.cap.unwrap_or(Window::M15), form.expires_at) {
-        Ok(rule) => rule,
-        Err(e) => return request_error(&e),
-    };
+    let rule = rule_from_request(&view, form.cap.unwrap_or(Window::M15), form.expires_at);
     render_review(
         &state,
         ReviewInput {
@@ -176,23 +165,18 @@ pub(super) async fn for_request(
     .await
 }
 
-fn rule_from_request(
-    view: &PendingView,
-    cap: Window,
-    expires_at: Option<i64>,
-) -> Result<RuleInput, RequestError> {
-    match &view.request.access {
-        Access::GithubToken(token) if rule_offered(view) => Ok(RuleInput {
-            agent: view.agent.clone(),
-            repositories: token.repositories.clone(),
-            extras: token.extra_permissions.clone(),
-            cap,
-            expires_at,
-            replace: None,
-        }),
-        _ => Err(RequestError::Rejected(
-            "this request cannot set up an automatic approval rule".to_owned(),
-        )),
+fn rule_from_request(view: &PendingView, cap: Window, expires_at: Option<i64>) -> RuleInput {
+    let (repositories, extras) = match &view.request.access {
+        Access::GithubToken(token) => (token.repositories.clone(), token.extra_permissions.clone()),
+        _ => (Vec::new(), None),
+    };
+    RuleInput {
+        agent: view.agent.clone(),
+        repositories,
+        extras,
+        cap,
+        expires_at,
+        replace: None,
     }
 }
 
@@ -209,14 +193,14 @@ async fn render_review(state: &AppState, input: ReviewInput) -> Response {
         .approval
         .as_ref()
         .zip(reviewed.pending.as_ref())
-        .map(|(approval, view)| (approval.window, view));
+        .map(|(approval, view)| (approval.window, view, approval.token.as_str()));
     pages::automatic::review(&reviewed.plan, &reviewed.digest, &json, approval).into_response()
 }
 
 async fn prepare(state: &AppState, input: &ReviewInput) -> Result<Review, RequestError> {
     let pending = if let Some(approval) = &input.approval {
         let view = state.requests.pending_for_token(&approval.token).await?;
-        let expected = rule_from_request(&view, input.rule.cap, input.rule.expires_at)?;
+        let expected = rule_from_request(&view, input.rule.cap, input.rule.expires_at);
         if input.rule != expected {
             return Err(RequestError::Rejected(DESTINATION_CHANGED.to_owned()));
         }
@@ -225,26 +209,12 @@ async fn prepare(state: &AppState, input: &ReviewInput) -> Result<Review, Reques
     } else {
         None
     };
-    let plan = state.requests.prepare_rule(&input.rule).await?;
+    let plan = state
+        .requests
+        .prepare_rule(&input.rule, pending.as_ref())
+        .await?;
     let plan_digest = plan.digest()?;
     let digest = if let Some((approval, view)) = input.approval.as_ref().zip(pending.as_ref()) {
-        let Some(github) = &view.github else {
-            return Err(RequestError::Rejected(DESTINATION_CHANGED.to_owned()));
-        };
-        let repository = github
-            .resolution
-            .scope()
-            .and_then(|scope| scope.list().first().cloned());
-        let [scope] = plan.scopes.as_slice() else {
-            return Err(RequestError::Rejected(DESTINATION_CHANGED.to_owned()));
-        };
-        if !matches!(&view.destination, crate::requests::Destination::GithubToken(policy)
-            if policy.destination_digest() == scope.app_digest)
-            || repository.as_ref() != Some(&scope.repository)
-            || github.permissions.full != scope.permissions
-        {
-            return Err(RequestError::Rejected(DESTINATION_CHANGED.to_owned()));
-        }
         sha256_hex(&serde_json::to_string(&(
             plan_digest,
             view.id.as_str(),
@@ -282,6 +252,11 @@ pub(super) async fn finish(State(state): State<AppState>, Json(body): Json<Finis
         Ok(reviewed) => reviewed,
         Err(e) => return request_error(&e),
     };
+    if let Some(view) = &reviewed.pending
+        && let Some(refusal) = super::release::recheck(&state, view).await
+    {
+        return refusal;
+    }
     let passkey = match state
         .passkeys
         .finish_automatic_rule(&body.ceremony, &reviewed.digest, &body.credential)
@@ -341,7 +316,7 @@ async fn stop(state: &AppState, id: Id, deleted: bool) -> Response {
         "Rule paused and its grants revoked."
     };
     let message = format!(
-        "{stopped} GitHub tokens already issued can still last up to an hour from minting."
+        "{stopped} Issued GitHub tokens and SSH certificates can remain valid until expiry. Direct SSH sessions may stay open."
     );
     match state.requests.stop_automatic_rule(id, deleted).await {
         Ok(AuditOutcome::Recorded) => done(message),

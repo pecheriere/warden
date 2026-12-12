@@ -374,6 +374,10 @@ impl Requests {
                 .await?;
             if let Some(prepared) = &prepared {
                 prepared.store(&mut tx, self.clock.now()).await?;
+                // Removing this rule should also end the grant the owner
+                // approved alongside it. The original approval token hash
+                // distinguishes this passkey decision from later matches.
+                prepared.link_grant(&mut tx, &id, &grant.grant_id).await?;
             }
             tx.commit().await?;
             Ok(ended)

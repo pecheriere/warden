@@ -24,6 +24,12 @@ Contents:
 [Examples](agent-examples.md) walks through an SSH deployment and an API call,
 end to end.
 
+An owner can [remember any kind of permission](github-app.md#automatic-approvals)
+for a key-signed agent or trusted device. Ask normally and give the current goal each time.
+A matching request can finish immediately. Use the reported expiry, since
+the rule may shorten the window or reuse an equivalent live grant. Revoking
+your grant leaves the owner's rule in place.
+
 ## One-time setup
 
 For a dedicated, trusted machine, follow [trusted device setup](trusted-devices.md)
@@ -569,11 +575,6 @@ broker that does not support repository-scoped grants (upgrade the broker first)
 Unlike every other grant, this one hands you a credential: revoking the grant stops new
 tokens, and does not recall one already minted. Do not copy the token anywhere.
 
-If the owner has enabled [automatic approval](github-app.md#automatic-approvals)
-for your agent, repository and exact permissions, the normal request can finish
-immediately. Use the expiry Warden reports. An automatic rule can shorten the
-requested window or reuse equivalent access that is already live.
-
 **Extra permissions.** A grant holds the owner's default set (`warden list` prints it; by
 default `contents`, `pull_requests` and `issues` write). When the task needs more, such as
 `checks:read` to read CI results, name it:
@@ -756,7 +757,7 @@ warden request ssh web-01 --user build-agent --for 15m \
   international host as `xn--…`). Do not put anything secret in the path: the
   owner sees it, and the broker stores it.
 
-The owner sees both on the approval page, Pending, Active grants and History, as
+The owner sees both on the approval page, Pending, Access and History, as
 what the agent stated. The label is also in the notification and the audit log.
 The link is in neither. Both are in the [fingerprint](#the-fingerprint), so the
 two are bound to what the owner approves.
