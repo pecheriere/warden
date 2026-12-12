@@ -9,7 +9,7 @@
 # Writes warden_<version>_<arch>.deb and warden-<version>-1.<arch>.rpm in <out-dir>.
 # Needs curl, python3, tar, sha256sum, dpkg-deb, rpm, rpm2cpio and cpio. Downloads nfpm,
 # pinned below by version and checksum. To update it, take both from the release's
-# checksums.txt, for a release at least 7 days old.
+# checksums.txt, for a release at least 3 days old.
 #
 # Files in the packages carry the time of SOURCE_DATE_EPOCH, or of the checked-out commit
 # when that is not set.

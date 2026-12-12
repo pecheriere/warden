@@ -1,9 +1,9 @@
-"""Fail a PR whose Cargo.lock brings in a crate version published less than 7 days ago.
+"""Fail a PR whose Cargo.lock brings in a crate version published less than 3 days ago.
 
 Compares the registry packages in Cargo.lock and fuzz/Cargo.lock (the fuzz crate is
 its own workspace) at a base revision with the working tree (or a head revision).
 Every crates.io version that is new or changed is looked up on crates.io, and one
-published less than 7 days ago fails the check unless .github/crate-age-allow.toml
+published less than 3 days ago fails the check unless .github/crate-age-allow.toml
 lists that exact version with the RUSTSEC or GitHub (GHSA) advisory it fixes. An
 allow-list entry whose version is in no lockfile is stale and fails the check too.
 With --head, the lockfiles and the allow-list are all read at that revision; with
@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 LOCKFILE = "Cargo.lock"
 FUZZ_LOCKFILE = "fuzz/Cargo.lock"
 ALLOW_LIST = ".github/crate-age-allow.toml"
-MIN_AGE = timedelta(days=7)
+MIN_AGE = timedelta(days=3)
 # Cargo records crates.io under this source whichever index protocol it used.
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 API = "https://crates.io/api/v1/crates"

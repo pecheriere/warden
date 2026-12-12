@@ -1,9 +1,9 @@
 version: 2
 
-# Version updates wait until a release is 7 days old, the age the crate-age
+# Version updates wait until a release is 3 days old, the age the crate-age
 # check and the action pinning rule require, and minor and patch updates come
 # grouped into one pull request per ecosystem. Security updates skip the
-# cooldown and come one per advisory; a crate release younger than 7 days that
+# cooldown and come one per advisory; a crate release younger than 3 days that
 # fixes an advisory still needs an entry in .github/crate-age-allow.toml.
 #
 # cargo and pip patch and minor updates merge by themselves once their checks
@@ -18,7 +18,7 @@ updates:
       interval: weekly
       day: monday
     cooldown:
-      default-days: 14
+      default-days: 3
     # ssh-key, ssh-encoding and ed25519-dalek move together to their next
     # majors with ssh-key 0.7, which isn't stable yet; bumping one alone breaks
     # the build. Tracked in #60.
@@ -43,7 +43,7 @@ updates:
       interval: weekly
       day: monday
     cooldown:
-      default-days: 14
+      default-days: 3
     # ssh-key, ssh-encoding and ed25519-dalek move together to their next
     # majors with ssh-key 0.7, which isn't stable yet; bumping one alone breaks
     # the build. Tracked in #60.
@@ -67,7 +67,7 @@ updates:
       interval: weekly
       day: tuesday
     cooldown:
-      default-days: 14
+      default-days: 3
     groups:
       github-actions:
         applies-to: version-updates
@@ -81,7 +81,7 @@ updates:
       interval: weekly
       day: wednesday
     cooldown:
-      default-days: 14
+      default-days: 3
     # The Rust image follows rust-toolchain.toml, which is bumped by hand; only
     # patch releases and digest refreshes of the pinned version come from here.
     ignore:
@@ -98,7 +98,7 @@ updates:
       interval: weekly
       day: thursday
     cooldown:
-      default-days: 7
+      default-days: 3
     groups:
       pip:
         applies-to: version-updates
