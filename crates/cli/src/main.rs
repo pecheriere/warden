@@ -342,7 +342,7 @@ fn local_time(unix: i64) -> String {
     jiff::Timestamp::from_second(unix).map_or_else(
         |_| format!("@{unix}"),
         |t| {
-            t.to_zoned(jiff::tz::TimeZone::system())
+            t.to_zoned_datetime(jiff::tz::TimeZone::system())
                 .strftime("%Y-%m-%d %H:%M:%S %Z")
                 .to_string()
         },
