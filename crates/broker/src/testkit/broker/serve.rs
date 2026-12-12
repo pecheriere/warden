@@ -34,6 +34,25 @@ impl TestBroker {
         self.serve(self.serve_routers(), None).await
     }
 
+    /// Simulate Serve forwarding one device capability on the agent API.
+    ///
+    /// # Panics
+    /// If a loopback listener cannot be bound.
+    pub async fn spawn_for_device(&self, agent: &warden_broker_proto::AgentName) -> BaseUrls {
+        let cap = serde_json::json!({"github.com/pecheriere/warden/device":[{"agent":agent}]})
+            .to_string()
+            .parse::<axum::http::HeaderValue>()
+            .expect("validated name");
+        let api = self.api_router.clone().layer(axum::middleware::map_request(
+            move |mut req: Request<Body>| {
+                req.headers_mut()
+                    .insert("tailscale-app-capabilities", cap.clone());
+                std::future::ready(req)
+            },
+        ));
+        self.serve([api, self.router.clone()], None).await
+    }
+
     /// Like [`TestBroker::spawn_behind_serve`], on the ports of `urls`, which
     /// this broker served on before [`TestBroker::restart`] and has held
     /// since: clients see the same broker come back.

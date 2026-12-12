@@ -44,7 +44,7 @@ const EXPIRED_DURING: &str = "grant expired during the call";
 pub(super) async fn mint(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
-    signed: Option<axum::Extension<crate::signed::SignedAgent>>,
+    identity: Option<axum::Extension<crate::identity::RuleIdentity>>,
     body: Result<ApiJson<serde_json::Value>, Failure>,
 ) -> Result<Json<GithubTokenResponse>, Failure> {
     // Fixed text, as it goes in the audit log: a parser's message can quote the body.
@@ -60,7 +60,7 @@ pub(super) async fn mint(
         serde_json::from_value::<GithubTokenRequest>(value)
             .map_err(|_| refused(StatusCode::BAD_REQUEST, "the request body is not valid"))
     });
-    let key = signed.map(|axum::Extension(signed)| signed.key_fingerprint().to_owned());
+    let key = identity.map(|axum::Extension(id)| id.0);
     tokio::spawn(audited(state, agent, key, body))
         .await
         .map_err(|_| Failure::Request(RequestError::Internal("minting task failed")))?

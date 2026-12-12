@@ -268,8 +268,10 @@ Behaviour to know:
 - **Headers.** Serve forwards `Tailscale-User-Login` to warden for user
   devices (a tagged device has no user login, so none is sent). Serve
   removes any `Tailscale-*` identity header that a client sends itself.
-- **App capabilities.** warden does not read app capabilities, so the
-  commands above do not pass any. If you put a reverse proxy in front of
+- **App capabilities.** The commands above do not forward capabilities.
+  [Trusted devices](trusted-devices.md) require an explicit capability on
+  the API listener. Keep its backend reachable only from trusted Serve.
+  A direct connection could impersonate an enrolled device. If you put a reverse proxy in front of
   warden that checks a capability (for example one that refuses requests
   without `example.com/cap/warden-approve`), add
   `--accept-app-caps=example.com/cap/warden-approve` to the `serve`

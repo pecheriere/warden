@@ -1,5 +1,13 @@
 # Security assessment
 
+**2026-12-11, unreleased device authentication.** Enrolment extends trust
+to the Serve proxy, the tailnet policy administrators and every process on
+the selected device. Direct access to the backend would allow impersonation.
+Keep this disabled on shared hosts. Restrict each source and review the
+response data of any standing GET. Device mode skips the disk token cache,
+but a leaked GitHub token remains usable for up to one hour. See the
+[deployment checks](trusted-devices.md#before-enabling).
+
 **Date: 2026-12-11.** Reviewed for release 0.20.0. This release adds automatic
 GitHub approvals and request History, corrects local revocation handling,
 and updates the dependencies described below.

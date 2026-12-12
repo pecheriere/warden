@@ -1,5 +1,9 @@
 # External interfaces
 
+[Device authentication](agent-protocol.md#trusted-device-authentication)
+adds a Serve capability on the agent listener and two operator audit events,
+`device_added` and `device_read_approved`. The owner listener is unchanged.
+
 Everything warden accepts from, or sends to, the outside, and where each one is
 specified. Interfaces with a reference of their own are linked, not repeated.
 

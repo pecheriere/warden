@@ -62,6 +62,7 @@ impl Filter {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Details {
+    pub device_read: bool,
     pub automatic: Option<AutomaticDecision>,
     pub grant: Option<Id>,
     pub grant_request: Option<Id>,
@@ -90,7 +91,7 @@ pub(crate) struct Limited {
 }
 
 const SELECT_HISTORY: &str = "
-    SELECT r.id, r.agent, r.fingerprint, r.body, r.created_at, r.decided_at,
+    SELECT r.device_read, r.id, r.agent, r.fingerprint, r.body, r.created_at, r.decided_at,
            CASE WHEN f.request_id IS NOT NULL THEN 'refused'
                 WHEN g.id IS NOT NULL AND g.revoked_at IS NOT NULL THEN 'revoked'
                 ELSE r.status END AS outcome,
@@ -108,7 +109,7 @@ const SELECT_HISTORY: &str = "
       AND (?4 IS NULL OR (r.created_at, r.id) < (?4, ?5))
       AND CASE ?6
         WHEN '' THEN 1
-        WHEN 'automatic' THEN d.rule_id IS NOT NULL AND NOT d.reused
+        WHEN 'automatic' THEN r.device_read OR (d.rule_id IS NOT NULL AND NOT d.reused)
         WHEN 'reused' THEN d.reused
         WHEN 'expired' THEN r.status = 'expired' OR (g.revoked_at IS NULL AND g.not_after <= ?7)
         WHEN 'approved' THEN r.status IN ('approved', 'revoked') AND g.id IS NOT NULL
@@ -264,6 +265,7 @@ fn read_entry(row: &sqlx::sqlite::SqliteRow, now: i64) -> Result<HistoryEntry, R
         created_at: row.try_get("created_at")?,
         granted_secs: row.try_get("window_secs")?,
         details: Details {
+            device_read: row.try_get("device_read")?,
             automatic,
             grant,
             grant_request,

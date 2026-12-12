@@ -153,8 +153,8 @@ async fn enrolled_key(
     agent: &AgentName,
 ) -> Result<Option<String>, RequestError> {
     Ok(sqlx::query_scalar(
-        "SELECT key_fingerprint FROM agents
-         WHERE name = ? AND auth_kind = 'ssh-key' AND revoked_at IS NULL",
+        "SELECT key_fingerprint FROM agent_identities
+         WHERE name = ? AND auth_kind IN ('ssh-key','device') AND revoked_at IS NULL",
     )
     .bind(agent.as_str())
     .fetch_optional(conn)
@@ -171,7 +171,7 @@ impl Requests {
         let row = sqlx::query(
             "SELECT v.scope, a.key_fingerprint AS enrolled, g.revoked_at
              FROM automatic_decisions d JOIN grants g ON g.id = d.grant_id
-             JOIN agents a ON a.name = g.agent
+             JOIN agent_identities a ON a.name = g.agent
              LEFT JOIN automatic_rule_versions v ON v.rule_id = d.rule_id AND v.revision = d.revision
              WHERE d.grant_id = ? AND d.reused = 0",
         )
@@ -247,7 +247,7 @@ impl Requests {
         };
         let key_fingerprint = enrolled_key(&mut *self.pool.acquire().await?, &input.agent)
             .await?
-            .ok_or_else(|| refused("choose an active key-signed agent"))?;
+            .ok_or_else(|| refused("choose an active key-signed agent or enrolled device"))?;
         let now = self.clock.now();
         let app = self.backend.github_app().await?;
         let extras = input.extras.clone().filter(|set| !set.is_only_metadata());

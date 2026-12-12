@@ -1,5 +1,9 @@
 # Building and dependencies
 
+The trusted device tests use simulated Serve headers and a local HTTPS
+fixture. Run `cargo nextest run --workspace --all-features --locked -E 'test(device)'`
+for this subset. Verify the actual proxy separately before deployment.
+
 How to build warden from source, and how its dependencies are chosen, obtained
 and tracked. To run warden rather than work on it, see
 [Deployment](deployment.md) and [Agent usage](agent-usage.md).

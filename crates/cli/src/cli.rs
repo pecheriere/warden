@@ -36,6 +36,9 @@ pub(crate) enum Cmd {
         /// Agent name.
         #[arg(long)]
         agent: AgentName,
+        /// Use this device's Tailscale Serve capability. No local agent key.
+        #[arg(long, conflicts_with = "ssh_key")]
+        device: bool,
         /// Sign requests with this key: the path of its public key (.pub),
         /// enrolled on the broker with `warden-server agent add <name>
         /// --public-key`. The private key stays in the ssh-agent.

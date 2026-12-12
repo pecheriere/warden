@@ -45,6 +45,9 @@ pub struct Config {
     pub server: Url,
     /// Name of the agent whose key is used.
     pub agent: AgentName,
+    /// Explicitly authenticate with a Serve capability instead of a local key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device: bool,
     /// How a key-signed agent signs; absent for a bearer-key agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_key: Option<SshKeyConfig>,
@@ -198,6 +201,9 @@ fn load_from(path: &Path) -> Result<Config> {
 pub(crate) fn parse(raw: &str) -> Result<Config> {
     let config: Config = toml::from_str(raw)?;
     check_server_url(&config.server)?;
+    if config.device && config.ssh_key.is_some() {
+        bail!("device and ssh_key cannot both be set");
+    }
     if let Some(ssh_key) = &config.ssh_key {
         check_root_url(&config.server)?;
         sign::parse_signing_key(&ssh_key.public_key)
@@ -301,7 +307,7 @@ fn keychain_account(config: &Config) -> String {
 #[cfg(any(target_os = "macos", test))]
 #[must_use]
 pub fn keychain_cleanup_command(old: &Config) -> Option<String> {
-    if old.ssh_key.is_some() {
+    if old.device || old.ssh_key.is_some() {
         return None;
     }
     // Server URLs and agent names cannot hold a quote; escape one anyway so
@@ -391,6 +397,7 @@ mod tests {
         Config {
             server: url("https://warden.example.ts.net/"),
             agent: "bot".parse().unwrap(),
+            device: false,
             ssh_key: None,
             hook: None,
         }
@@ -407,6 +414,7 @@ mod tests {
 
     fn signed_sample() -> Config {
         Config {
+            device: false,
             ssh_key: Some(SshKeyConfig {
                 public_key: ed25519_line(),
                 agent_socket: Some("/run/user/1000/agent.sock".into()),

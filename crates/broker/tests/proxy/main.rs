@@ -223,3 +223,96 @@ fn audit_events(broker: &TestBroker, types: &[&str]) -> Vec<Value> {
 fn proxy_calls(broker: &TestBroker) -> Vec<Value> {
     audit_events(broker, &["proxy_call"])
 }
+
+async fn device_post(broker: &TestBroker, path: &str, body: &Value) -> TestResponse {
+    broker
+        .api_send(
+            axum::http::Request::post(path)
+                .header("Authorization", "WardenDevice build-agent")
+                .header(
+                    "Tailscale-App-Capabilities",
+                    r#"{"github.com/pecheriere/warden/device":[{"agent":"build-agent"}]}"#,
+                )
+                .header("Content-Type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn device_reads_require_exact_url_and_never_authorize_writes() {
+    use warden_broker::agents;
+    let broker = TestBroker::new().await;
+    let upstream = HttpsUpstream::start().await;
+    let state = broker.state();
+    let agent = "build-agent".parse().unwrap();
+    let url = upstream.url("/v1/hello");
+    broker
+        .backend
+        .set_api_secret(upstream.policy("svc"), SECRET);
+    agents::add_device_with_reads(
+        &state.pool,
+        &state.audit,
+        &agent,
+        &[format!("svc={url}").parse().unwrap()],
+    )
+    .await
+    .unwrap();
+    let mut request =
+        serde_json::to_value(TestBroker::api_request("svc", "Check status", Window::H1)).unwrap();
+    request["access"]["path_prefix"] = json!("/v1/hello");
+    request["access"]["methods"] = json!(["GET"]);
+    let first = device_post(&broker, "/v1/requests", &request).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let id = serde_json::from_value(first.json()["id"].clone()).unwrap();
+    let RequestStatus::Approved(view) = state
+        .requests
+        .status(&agent, &id, Duration::ZERO)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a read grant")
+    };
+    assert_eq!(view.not_after - view.not_before, 900);
+    let again = device_post(&broker, "/v1/requests", &request).await;
+    assert_eq!(again.json()["id"], first.json()["id"]);
+    assert_eq!(broker.capture.rung().len(), 0);
+    let path = format!("/v1/grants/{}/http", view.grant_id);
+    let ok = json!({"url":url,"method":"GET","headers":[],"body_b64":null});
+    for (field, value) in [
+        ("method", json!("POST")),
+        ("url", json!(format!("{url}/child"))),
+        ("url", json!(format!("{url}?other=1"))),
+        ("headers", json!([["X-Trace", "abc"]])),
+        ("body_b64", json!("AA==")),
+    ] {
+        let mut bad = ok.clone();
+        bad[field] = value;
+        assert_eq!(
+            device_post(&broker, &path, &bad).await.status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(upstream.received().len(), 0);
+    let result = device_post(&broker, &path, &ok).await;
+    assert_eq!(proxied(&result).1, b"hello from upstream");
+    assert_eq!(upstream.received().len(), 1);
+    assert_eq!(broker.audit_events("device_read_approved").len(), 1);
+    request["access"]["methods"] = json!(["POST"]);
+    let pending = device_post(&broker, "/v1/requests", &request).await;
+    let id = serde_json::from_value(pending.json()["id"].clone()).unwrap();
+    assert_eq!(
+        state
+            .requests
+            .status(&agent, &id, Duration::ZERO)
+            .await
+            .unwrap(),
+        RequestStatus::Pending
+    );
+    state.requests.revoke_agent(&agent).await.unwrap();
+    assert_eq!(
+        device_post(&broker, &path, &ok).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}

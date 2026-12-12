@@ -107,7 +107,7 @@
     <div class="why-grid">
       <article class="card">
         <h3>A reusable key on the agent's machine</h3>
-        <p>An SSH key, API token or vault service account token works unattended. It also works for anything, at any time, and the agent, or whatever compromises it, holds it for good. warden exists because that is not an acceptable price for never getting stuck: no SSH key, API token or target password on the agent's machine, and no access that is always on. The agent keeps only its own identity key. That key can ask for access and use active grants, but cannot approve anything, and it cannot be copied only if it is held in hardware.</p>
+        <p>An SSH key, API token or vault service account token works unattended. It also works for anything, at any time, and the agent, or whatever compromises it, holds it for good. warden exists because that is not an acceptable price for never getting stuck: no SSH key, API token or target password on the agent's machine, and no standing access by default. An operator can enrol a trusted device through Tailscale Serve and allow repeated GETs to exact URLs. Every process on that device shares its authority.</p>
       </article>
       <article class="card">
         <h3>Approving each use at the computer</h3>
@@ -252,7 +252,7 @@
       <div class="card">
         <h3><svg class="ico" width="20" height="20" aria-hidden="true"><use href="#i-lock"/></svg>What warden is built to hold</h3>
         <ul class="plain">
-          <li><strong>An agent can only ask.</strong> Your enrolled passkey approves a request or an automatic approval rule for specific GitHub permissions.</li>
+          <li><strong>An agent can only ask.</strong> Your enrolled passkey approves a request or an automatic rule for specific GitHub permissions. The broker operator can also authorize exact device reads at enrolment.</li>
           <li><strong>Grants are bounded.</strong> A grant lasts for the duration you approve, from 1 minute to 365 days. In SSH certificate mode the time limit is on new logins: a session already open keeps running. A release grant covers one tag at one commit. warden keeps the signing key and records each signature, but a signature means warden signed for that agent, not that you reviewed the change. A GitHub token is the one credential the agent holds: it lasts an hour, covers one repository you approved, and revoking the grant does not recall one already minted.</li>
           <li><strong>The approval page stays off agent machines.</strong> Your tailnet policy grants it to your phone only, so an injected agent cannot put a prompt in front of you on a machine it controls. You set this policy: warden itself only checks that the caller is the owner.</li>
           <li><strong>Nothing on the internet.</strong> warden is reachable only over your tailnet, and refuses requests that arrive through Tailscale Funnel.</li>

@@ -357,3 +357,61 @@ async fn request_history_cursor_keeps_same_second_rows_disjoint() {
         assert!(page.body.contains(entry.request.goal.as_str()));
     }
 }
+
+#[tokio::test]
+async fn enrolled_device_reuses_reviewed_rule_without_a_local_key() {
+    use axum::{body::Body, http::Request};
+    let (broker, _, upstream) = super::configured_on_fake().await;
+    let state = broker.state();
+    let agent = AGENT.parse().unwrap();
+    warden_broker::agents::add_device(&state.pool, &state.audit, &agent)
+        .await
+        .unwrap();
+    enable(&broker, &upstream).await;
+    let request = TestBroker::github_token_request("Push a fix", Window::D30, &[REPO]);
+    let send = || {
+        broker.api_send(
+            Request::post("/v1/requests")
+                .header("Authorization", "WardenDevice build-agent")
+                .header(
+                    "Tailscale-App-Capabilities",
+                    r#"{"github.com/pecheriere/warden/device":[{"agent":"build-agent"}]}"#,
+                )
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&request).unwrap()))
+                .unwrap(),
+        )
+    };
+    for outcome in [AutomaticApproval::Granted, AutomaticApproval::Reused] {
+        resolved(&broker, &upstream, 1001);
+        let result = parsed(&send().await);
+        assert_eq!(result.automatic, Some(outcome));
+        assert_eq!(
+            granted(&broker, &result.id).await.not_after,
+            broker.clock.now() + 900
+        );
+    }
+    assert_eq!(broker.capture.rung().len(), 0);
+    upstream.script_github_token(warden_broker::testkit::github_app::minted_answer(
+        "ghs_test_device",
+        broker.clock.now() + 3600,
+        &[(1001, REPO)],
+    ));
+    let minted = broker
+        .api_send(
+            Request::post("/v1/github-token")
+                .header("Authorization", "WardenDevice build-agent")
+                .header(
+                    "Tailscale-App-Capabilities",
+                    r#"{"github.com/pecheriere/warden/device":[{"agent":"build-agent"}]}"#,
+                )
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({"repository":REPO}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(minted.status, StatusCode::OK);
+    assert_eq!(minted.json()["repository"], REPO);
+    state.requests.revoke_agent(&agent).await.unwrap();
+    assert_eq!(send().await.status, StatusCode::UNAUTHORIZED);
+}

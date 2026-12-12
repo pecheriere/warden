@@ -10,9 +10,9 @@ granted, and approve with a passkey. warden then hands out access for a limited
 window. When the window ends, API calls through warden are refused and relay
 sessions are closed. On an SSH certificate target new logins stop, but a session
 already open keeps running until it ends or is ended on the target. The agent's
-machine holds no reusable SSH key, API token or target password, only the agent's
-own identity key, which can ask for access and use active grants but cannot approve
-anything. The exception is a [GitHub token](#github-tokens), which the agent holds for an hour.
+machine holds no reusable target SSH key, API token or target password.
+It authenticates with an agent key or an explicitly enrolled
+[trusted device](docs/trusted-devices.md). The exception is a [GitHub token](#github-tokens), which the agent holds for an hour.
 
 The [project page](https://pecheriere.github.io/warden/) shows the flow, the
 use cases and how to start.
@@ -87,9 +87,9 @@ such as an API token, an SSH key or a vault service account token. Those
 work unattended, but they also work for anything at any time, and the
 agent (or whatever compromises it) holds them for good. warden exists because
 that is not an acceptable price for never getting stuck: no SSH key, API token or
-target password on the agent's machine, and no access that is always on. The agent
-keeps only its own identity key. That key can ask for access and use active grants,
-but cannot approve anything, and it cannot be copied only if it is held in hardware.
+target password on the agent's machine. On a trusted device, every process
+can use the machine's grants and standing permissions. The operator can allow
+repeated GETs to exact URLs at enrolment. No device gets these by default.
 
 Password managers are starting to close this gap. As of late 2026,
 1Password lets some personal agents sign in to websites after you approve
@@ -403,7 +403,7 @@ token. See [Agent usage](docs/agent-usage.md#releases),
   logins: [one already open continues](docs/threat-model.md#accepted-residual-risks).
 - **No standing credentials for your systems on the agent machine.** SSH keys
   are made per request and live only in memory; API and relay credentials never
-  leave warden. The agent keeps only its own identity key, a signing key or a
+  leave warden. The agent uses its device capability, a signing key or a
   bearer key. It can ask for access and use active grants until you revoke the
   agent, but cannot approve anything. A key in hardware cannot be copied; a key
   file or a bearer key [can be](docs/security-assessment.md#ranked-risks). The

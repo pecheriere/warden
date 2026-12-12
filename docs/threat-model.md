@@ -16,7 +16,8 @@ warden protects against an agent that holds standing credentials, against
 an agent that approves its own access, and against secrets leaking to the
 agent or to notification services. Grants are bounded in time and scope and
 are audited. The owner's phone passkey authorizes individual approvals and
-every version of an automatic approval rule.
+every version of a GitHub approval rule. Separately, the broker operator
+can allow an exact device GET at enrolment. This is standing access.
 
 warden does **not** protect against:
 
@@ -359,8 +360,8 @@ change.
   to equal `WARDEN_OWNER_LOGIN`, with these exceptions on the agent API:
   `GET /healthz` (unauthenticated for the container health check, a static
   body revealing nothing), `GET /v1/info` (the public signing protocols and
-  audience, which a client reads before it can sign), and signed requests of
-  key-signed agents (below). The header is set by Tailscale Serve after it
+  audience, which a client reads before it can sign), signed requests and
+  enrolled device requests (below). The header is set by Tailscale Serve after it
   authenticates the peer. The CLI never sets it.
 - **No exemption reaches the internet.** Every route of both listeners,
   `GET /healthz` and `GET /v1/info` included, refuses with
@@ -373,9 +374,20 @@ change.
   approval UI also needs the owner's login, which Funnel requests never carry.
   Both refusals rely on Serve to set its headers, so neither protects a
   listener reached without Serve.
-- Agent endpoints also require the agent to authenticate, in one of two ways.
+- Agent endpoints also require the agent to authenticate, in one of three ways.
   A request with any `Warden-*` header is authenticated by its signature or
   refused; it is never treated as a bearer request.
+  - **Trusted devices** rely entirely on Serve to replace peer capability
+    headers. The explicit Authorization scheme selects the enrolled name.
+    It has no secrecy or replay protection. A direct listener connection,
+    a compromised proxy or tailnet administrator, or any process on a peer
+    with that capability can impersonate the device. Keep the listener
+    isolated. Never assign a shared source. Removing a capability prevents
+    further requests once policy propagates. Revoke the agent to end grants.
+    The broker operator can enable repeated exact GETs independently of
+    passkeys. Changes in account rights behind a named secret can expand
+    what the same URL returns. Each grant has its own usage limit. See
+    [trusted devices](trusted-devices.md) for constraints and revocation.
   - **Signed requests** (`warden-request-v1`, see
     [agent-protocol.md](agent-protocol.md)). The broker checks, in order and
     stopping at the first failure: the four `Warden-*` headers are present

@@ -53,7 +53,9 @@ set it up.
 
 - **Revoking a grant does not recall a token already minted.** GitHub, not warden, ends it,
   within the hour, for each repository the agent held a token for. A token is a bearer secret: whoever has it can use it until then.
-- **The CLI keeps the token** in `github-token.json` in its state directory, mode 0600, for
+- **Device logins skip the cache** and mint once per invocation, limited to
+  60 mints per agent per hour. Other programs receiving the token may store it.
+- **For key and bearer logins the CLI keeps the token** in `github-token.json` in its state directory, mode 0600, for
   that agent and broker, with one entry per repository and asked permission set. It serves that file for the rest of the hour even after you revoke
   the grant in the approval UI, because nothing tells the CLI. `warden revoke <grant>` on the
   agent's machine deletes it. To be sure, also remove the App's access on GitHub (below).
@@ -73,12 +75,12 @@ the permissions GitHub granted, expiry) and each refusal, never the token. See [
 ## Automatic approvals
 
 Open **Automatic approvals** in the owner’s approval UI. Choose a key-signed
-agent and one or more named repositories, review the effective GitHub
+agent or [trusted device](trusted-devices.md) and one or more named repositories, review the effective GitHub
 permissions, then enable the rules with a passkey. On an eligible pending
 request, **Approve and set up automatic approval** reviews both decisions
 together. Fresh installations and upgrades start with no rules.
 
-Each rule matches one agent key, repository name and ID, App installation,
+Each rule matches one agent key or enrolled device identity, repository name and ID, App installation,
 and exact permission set. It supports routine contents, pull request and
 issue permissions, metadata read, and selected CI permissions (`checks:read`
 and `actions:read`). All extras must still be allowed in the GitHub App policy.
