@@ -19,7 +19,6 @@ use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use p256::ecdsa::SigningKey as P256SigningKey;
-use rsa::RsaPrivateKey;
 use rsa::pkcs1v15::SigningKey as RsaSigningKey;
 use rsa::pkcs8::DecodePrivateKey as _;
 use rsa::signature::{SignatureEncoding as _, Signer as _};
@@ -105,7 +104,7 @@ impl StoredPasskey {
                 der_signature(r.as_ref(), s.as_ref())
             }
             "RS256" => {
-                let key = RsaPrivateKey::from_pkcs8_der(&key).unwrap();
+                let key = rsa::PrivateKey::from_pkcs8_der(&key).unwrap();
                 RsaSigningKey::<Sha256>::new(key).sign(message).to_vec()
             }
             other => panic!("unknown algorithm {other}"),

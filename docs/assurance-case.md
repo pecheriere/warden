@@ -302,11 +302,8 @@ Exceptions you should know about:
 - **The `russh` default list for the relay's own host key names `ssh-rsa`.** The
   relay holds only an Ed25519 host key and accepts only Ed25519 logins, so it is
   never used.
-- **A known advisory in the dependency tree.** `deny.toml` carries one exemption:
-  RUSTSEC-2023-0071, a timing attack on RSA private-key operations, in the `rsa`
-  pre-release that `russh` pins. warden holds two RSA private keys, the GitHub App's and the release App's,
-  and signs with them only through `aws-lc-rs`: that `rsa` code is never given a private
-  key, and runs only in the broker, to verify the pinned host keys of targets.
+- **RSA host keys.** The relay uses RustCrypto `rsa` 0.10.0 for public-key
+  verification. The GitHub Apps sign JWTs through `aws-lc-rs`.
 - **Certificate targets.** The login between the agent's `ssh` and the target is
   OpenSSH on both sides, and their settings decide its algorithms.
 
@@ -318,7 +315,7 @@ warden holds are Ed25519, and other types are refused rather than warned about, 
 exception: the GitHub Apps' keys (the agent's and the release App's), which GitHub makes RSA, and which warden refuses below 2048
 bits. Otherwise RSA keys appear only as pinned host keys of targets. **warden does not check their
 length**, and we found no such check in the libraries it reads with: `ssh-key` 0.6
-parses the item's key without one, and the conversion in `ssh-key` 0.7.0-rc.11, used
+parses the item's key without one, and the conversion in `ssh-key` 0.7.0-rc.12, used
 for verifying, has none. So the operator can pin an RSA key that is too short, and must not: pin
 one of at least 2048 bits, or a better type. The operator can weaken only what the
 operator supplies from outside: a target's host key, or a pinned `ca_pem`, whose

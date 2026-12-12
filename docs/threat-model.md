@@ -1180,7 +1180,7 @@ What holds:
   [What an agent can learn about what warden covers](#what-an-agent-can-learn-about-what-warden-covers)).
   That question signs a JWT and mints a token that the broker drops unused.
 - **The key signs only the JWT GitHub asks for, through `aws-lc-rs`.** The `rsa` crate in the
-  dependency tree, behind the `RUSTSEC-2023-0071` exemption in `deny.toml`, is never given a
+  dependency tree is never given a
   private key: warden uses it for public keys only, to verify the pinned host keys of relay
   targets. The key must be unencrypted RSA of at least 2048 bits, PKCS#1 or PKCS#8.
 - **One agent's grant does not help another.** Minting looks up the calling agent's own
