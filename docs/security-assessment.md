@@ -1,5 +1,9 @@
 # Security assessment
 
+**2026-12-11, dependency age.** The shorter three-day waiting period leaves
+less time to catch a broken or compromised release. CI and the release workflow
+check both Cargo lockfiles, including transitive updates.
+
 **2026-12-11, unreleased device authentication.** Enrolment extends trust
 to the Serve proxy, the tailnet policy administrators and every process on
 the selected device. Direct access to the backend would allow impersonation.

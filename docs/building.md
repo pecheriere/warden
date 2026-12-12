@@ -93,7 +93,7 @@ Everything comes through the standard tool for each ecosystem, pinned:
 | GitHub Actions | GitHub | Full commit SHA in each [workflow](../.github/workflows) |
 | Lint tools for CI | pip | Hash in [`.github/requirements-lint.txt`](../.github/requirements-lint.txt) |
 
-A new crate version must be at least 7 days old, with one exception for security
+A new crate version must be at least 3 days old, with one exception for security
 fixes. See [Dependency age](../README.md#dependency-age).
 
 ### How they are tracked

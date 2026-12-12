@@ -447,7 +447,7 @@ It too applies to new logins only.
   This document's claims are not themselves tested, but the
   [protocol's test vectors and worked client](agent-protocol.md#4-test-vectors) are.
 - **Dependencies**: `cargo deny` for advisories, licences and sources, nightly
-  too ([`advisories.yml`](../.github/workflows/advisories.yml)); a 7-day minimum
+  too ([`advisories.yml`](../.github/workflows/advisories.yml)); a 3-day minimum
   age for new crate versions
   ([`crate_age.py`](../.github/scripts/crate_age.py)); dependency review on pull
   requests.

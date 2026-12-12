@@ -1,5 +1,5 @@
 # Crate versions allowed into Cargo.lock although they were published less than
-# 7 days before the PR that adds them (see "Dependency age" in the README).
+# 3 days before the PR that adds them (see "Dependency age" in the README).
 # One entry per crate version, each with a reason naming the advisory the release
 # fixes (RUSTSEC-... or GHSA-...). The checker also recognises the approved
 # upstream soundness report for pin-project-lite 0.2.19. Remove an entry when
