@@ -27,14 +27,14 @@ fn grants_are_cards_with_the_revoke_hook() {
     let grant = id(2);
     assert!(
         html.contains(&format!(
-            r#"<button class="revoke" type="button" data-grant="{grant}" aria-describedby="agent-{grant} grant-{grant}">Revoke</button>"#
+            r#"<button class="revoke" type="button" data-grant="{grant}" aria-describedby="agent-{grant} grant-{grant}">Revoke grant</button>"#
         )),
         "{html}"
     );
     // The description points at that card's agent and grant id.
     assert!(
         html.contains(&format!(
-            r#"<span class="who" id="agent-{grant}"><bdi>build-agent</bdi></span>"#
+            r#"<span class="who" id="agent-{grant}"><bdi>build-agent</bdi>"#
         )),
         "{html}"
     );
@@ -135,4 +135,25 @@ fn live_activity_shows_both_counts_and_escapes_the_path() {
         html.contains("<code><bdi>GET /v1/&lt;b&gt;\u{202e}x</bdi></code>"),
         "{html}"
     );
+}
+
+#[test]
+fn saved_rules_remain_visible_without_a_live_grant() {
+    let (rule, _) = crate::requests::automatic::page_fixture();
+    let rules = super::super::automatic::saved(std::slice::from_ref(&rule), NOW);
+    let render = |grants: &[crate::requests::ActiveGrant]| {
+        super::super::access(grants, &[], &LinkHosts::default(), NOW, 0, &rules).into_string()
+    };
+    let empty = render(&[]);
+    assert!(empty.contains("No active grants."));
+    assert!(empty.contains("Always approved"));
+    assert!(empty.contains(&format!(r#"data-remove-rule="{}""#, rule.id)));
+    assert!(empty.contains("Remove rule and revoke grants"));
+    let mut active = active_grants();
+    active[0].automatic_rule = Some(rule.id);
+    assert!(render(&active).contains("Rule linked"));
+    active[0].auto_approved = true;
+    let html = render(&active);
+    assert!(html.contains("Auto-approved"));
+    assert!(html.contains("Revoke grant"));
 }

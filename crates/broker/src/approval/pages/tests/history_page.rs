@@ -8,15 +8,7 @@ use crate::requests::LinkHosts;
 fn history_labels_every_cell_for_the_phone_cards() {
     let html = history(&history_entries(), &LinkHosts::default()).into_string();
     assert!(html.contains(r#"<table class="history">"#), "{html}");
-    for label in [
-        "Time",
-        "Agent",
-        "Goal",
-        "Access",
-        "Fingerprint",
-        "Status",
-        "Window",
-    ] {
+    for label in ["Agent", "Goal", "Access", "Status", "Details"] {
         assert_eq!(
             html.matches(&format!(r#"data-label="{label}""#)).count(),
             3,
@@ -26,7 +18,7 @@ fn history_labels_every_cell_for_the_phone_cards() {
     }
     assert!(
         html.contains(
-            r#"<span><span class="nowrap">2027-01-15</span> <span class="nowrap">07:00:00 UTC</span></span>"#
+            r#"<span class="detail"><span class="nowrap">2027-01-15</span> <span class="nowrap">07:00:00 UTC</span></span>"#
         ),
         "{html}"
     );

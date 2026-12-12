@@ -70,13 +70,45 @@ fn approve_page_keeps_the_script_hooks() {
     .into_string();
     for hook in [
         r#"<main class="split" id="approval" data-target=""#,
-        r#"<span>Pending · <span id="countdown" data-remaining="240">expires in 4 min</span></span>"#,
+        r#"<span class="expiry">Request <span id="countdown" data-remaining="240">expires in 4 min</span></span>"#,
         r#"<code class="fingerprint">exquisite-nautically-cakewalk-oscillator-angelfish</code>"#,
         r#"<span class="fp-hex">In hex <code>ab01-cd01-ef01</code></span>"#,
-        r#"<button class="btn approve" id="approve" type="button" aria-label="Approve with passkey">"#,
+        r#"<button class="btn approve" id="approve" type="button" aria-label="Approve once with passkey">"#,
         r#"<button class="btn deny" id="deny" type="button">Deny</button>"#,
         r#"<p class="result" id="result" role="status"></p>"#,
     ] {
         assert!(html.contains(hook), "{hook}: {html}");
     }
+}
+
+#[test]
+fn ssh_question_separates_the_request_from_technical_details_and_rule_setup() {
+    let html = approve(
+        &pending(
+            agent("build-agent"),
+            ssh_request(goal("Deploy the nightly build"), Window::M30),
+            ssh_destination(SshMode::Relay),
+        ),
+        &LinkHosts::default(),
+        NOW,
+    )
+    .into_string();
+    let (shown, details) = html
+        .split_once("<summary>Technical details</summary>")
+        .unwrap();
+    for item in [
+        "to run commands on",
+        "<bdi>switch-01</bdi>",
+        "<bdi>deploy</bdi>",
+        "Reason from <bdi>build-agent</bdi>",
+        "Deploy the nightly build",
+        r#"<strong id="window-value">30 min</strong>"#,
+        "match with the agent",
+    ] {
+        assert!(shown.contains(item), "{item}");
+    }
+    assert!(!shown.contains("switch-01.lan"));
+    assert!(details.contains("switch-01.lan:22"));
+    assert!(details.contains("Approve once</button>"));
+    assert!(details.contains(r#"id="set-up-rule" type="button">Always approve…</button>"#));
 }

@@ -63,7 +63,7 @@ pub enum AuditEvent {
         revision: i64,
         /// Passkey that authorized this scope.
         passkey_id: String,
-        /// Reviewed repository, enrollment, App, permissions and time limits.
+        /// Reviewed agent key, destination, access scope and time limits.
         scope: String,
     },
     /// The owner paused or deleted a rule and ended its grants.
@@ -91,7 +91,7 @@ pub enum AuditEvent {
         requested_secs: u64,
         /// Duration of the grant in seconds.
         granted_secs: u64,
-        /// Effective GitHub permissions.
+        /// Effective GitHub permissions or the verified subject of another access kind.
         permissions: String,
         /// Whether this answer reused a live grant.
         reused: bool,

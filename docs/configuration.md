@@ -97,7 +97,7 @@ it. The [threat model](threat-model.md) says what is checked.
 
 ### Request limits
 
-Automatic GitHub approvals and reuse of an active grant count as new requests.
+Automatic approvals and reuse of an active grant count as new requests.
 Configure rules and review decisions in the owner UI. See
 [Automatic approvals](github-app.md#automatic-approvals).
 

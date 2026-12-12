@@ -5,6 +5,7 @@
 
 mod api;
 mod approve;
+mod automatic;
 mod counters;
 mod enrollment;
 mod grants;

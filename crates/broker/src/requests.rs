@@ -380,6 +380,7 @@ pub struct ActiveGrant {
     pub not_after: i64,
     /// Which steps have been claimed, for a release grant; `None` for other kinds.
     pub release: Option<ReleaseProgress>,
+    pub(crate) auto_approved: bool,
     pub(crate) automatic_rule: Option<Id>,
 }
 
@@ -448,6 +449,8 @@ pub struct Requests {
     relay_sessions_per_day: u32,
     /// GitHub tokens per agent per hour.
     github_token_per_hour: u32,
+    /// Failed rule checks for permissions without a GitHub refusal record.
+    automatic_refusals: Arc<Throttle<AgentName, u64>>,
     /// What has been recorded of refusals to sign.
     signing_refusals: Arc<Throttle<AgentName, u64>>,
     /// What has been recorded of refusals to mint GitHub tokens.
@@ -509,6 +512,13 @@ impl Requests {
     ) -> Self {
         let calls = ProxyLimits::default();
         let throttles = Arc::new(AuditThrottles::default());
+        let automatic_refusals =
+            refusal_throttle(&throttles, "a failed rule check", |agent, count| {
+                AuditEvent::Error {
+                    context: "automatic approval".to_owned(),
+                    message: format!("{count} further failed rule checks for {agent}"),
+                }
+            });
         let signing_refusals = refusal_throttle(&throttles, "a refusal to sign", |agent, count| {
             AuditEvent::CommitSigningRefusalsHeld { agent, count }
         });
@@ -544,6 +554,7 @@ impl Requests {
             proxy_calls_per_day: CALLS_PER_DAY,
             relay_sessions_per_day: SESSIONS_PER_DAY,
             github_token_per_hour: MINTS_PER_HOUR,
+            automatic_refusals,
             signing_refusals,
             github_refusals,
             release_refusals,

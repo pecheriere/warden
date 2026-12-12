@@ -124,7 +124,7 @@ fn sensitive_note(extras: &[Permission]) -> Markup {
 
 /// The permissions a token has: the whole set with its extras marked, how many
 /// there are beyond what `beyond` says (`what`), and what the sensitive ones allow.
-fn permissions(set: &PermissionSet, extras: &[Permission], beyond: &str) -> Markup {
+pub(super) fn permissions(set: &PermissionSet, extras: &[Permission], beyond: &str) -> Markup {
     html! {
         span.detail {
             "Permissions: "
@@ -169,7 +169,7 @@ const REVOKING: &str = "Revoking the grant stops new tokens at once, but tokens 
                         cannot be recalled when revoked.";
 
 /// The App and installation, as the owner approves and later reads them.
-fn app(app_id: &str, installation_id: u64) -> Markup {
+pub(super) fn app(app_id: &str, installation_id: u64) -> Markup {
     html! { "GitHub App " code { bdi { (app_id) } } ", installation " code { (installation_id) } }
 }
 
@@ -231,7 +231,18 @@ fn listing(repos: &[Named], headline: bool) -> Markup {
 }
 
 /// The warning of what the access can change, for the repositories it covers.
-fn reach_of(repos: &[Named]) -> Markup {
+fn reach_of(repos: &[Named], set: &PermissionSet) -> Markup {
+    let writes: Vec<_> = set
+        .iter()
+        .filter(|p| p.level() == Level::Write)
+        .map(|p| p.name())
+        .collect();
+    if writes.is_empty() {
+        return super::read_only_badge();
+    }
+    if !writes.contains(&"contents") || !writes.contains(&"pull_requests") {
+        return super::can_modify_badge(&writes.join(", "));
+    }
     html! {
         strong.badge.modify {
             (icon(14, "2.4", &warning_icon()))
@@ -327,14 +338,15 @@ pub(super) fn access(
             (listing(&repos, true))
         }
         @if reachable && !repos.is_empty() {
-            (reach_of(&repos))
+            @if let Some(pending) = pending {
+                (reach_of(&repos, &pending.permissions.full))
+            } @else {
+                span.detail { "Review the request to see its GitHub permissions." }
+            }
         }
         @if let (true, Some(pending)) = (reachable, pending) {
             (replaced(agent, &pending.replaces))
             (also_live(agent, &pending.also_live))
-        }
-        @if !repos.is_empty() {
-            span.detail { "Mints tokens for " (app(&policy.app_id, policy.installation_id)) }
         }
         // The pending list has no stored set to show, only the approval page does.
         @if let Some(pending) = pending {
@@ -342,10 +354,7 @@ pub(super) fn access(
             (was(&pending.permissions.full, &pending.replaces))
         }
         (automatic(request))
-        span.detail {
-            "warden mints a token whenever this agent asks, until the grant ends or is revoked, \
-             and records each one. " (REVOKING)
-        }
+        span.detail { (REVOKING) }
     }
 }
 
@@ -372,7 +381,6 @@ pub(super) fn grant_access(
             span.legacy { "All repositories of the installation (ended at upgrade)" }
         } @else {
             (listing(&repos, false))
-            (reach_of(&repos))
         }
         @if scope.is_legacy() {
             span.detail { "Minted tokens for " (app(app_id, installation_id)) " until it ended" }
@@ -380,7 +388,10 @@ pub(super) fn grant_access(
             span.detail { "Mints tokens for " (app(app_id, installation_id)) }
         }
         @match (granted.known(), extra_list(extras)) {
-            (Ok(set), Some(extras)) => (permissions(&set, &extras, "extra")),
+            (Ok(set), Some(extras)) => {
+                @if !repos.is_empty() { (reach_of(&repos, &set)) }
+                (permissions(&set, &extras, "extra"))
+            },
             // Not reachable: grants are read from storage strictly, which refuses a set
             // this version cannot act on.
             _ => span.detail { "Permissions this broker cannot read" },

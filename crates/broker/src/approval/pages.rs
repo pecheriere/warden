@@ -31,11 +31,14 @@ mod stated_tests;
 mod tests;
 
 pub use self::approve::approve;
+pub(super) use self::approve::for_identity;
 use self::end_states::{Chip, empty_icon, end_state_parts};
 pub use self::end_states::{cancelled, internal_error, not_found, not_pending, unavailable};
 pub use self::enroll::enroll;
 use self::format::{clock, ends, utc_parts, window_words};
-pub use self::grants::grants;
+pub(super) use self::grants::access;
+#[cfg(test)]
+use self::grants::grants;
 pub(super) use self::history::filtered as history_filtered;
 pub use self::history::history;
 pub use self::pending::pending;
@@ -55,12 +58,18 @@ pub(super) mod automatic;
 
 /// The header navigation links, `current` marked as the current page.
 fn nav_links(current: Option<Nav>) -> Markup {
+    let current = current.map(|page| {
+        if page == Nav::Automatic {
+            Nav::Grants
+        } else {
+            page
+        }
+    });
     html! {
         @for (page, href, text) in [
             (Nav::Pending, "/pending", "Pending"),
-            (Nav::Grants, "/grants", "Active grants"),
+            (Nav::Grants, "/grants", "Access"),
             (Nav::History, "/history", "History"),
-            (Nav::Automatic, "/automatic", "Automatic approvals"),
             (Nav::Enroll, "/enroll", "Enroll a passkey"),
         ] {
             a href=(href) aria-current=[(current == Some(page)).then_some("page")] { (text) }
@@ -215,10 +224,24 @@ fn key_icon() -> Markup {
     }
 }
 
-/// What approving `request` gives access to under `destination`: for a
-/// relay target also that the session goes through the warden relay; for an
-/// API secret also how its value is written (the secret shown as `…`) and
-/// whether a pinned CA replaces the system roots.
+/// Connection details for the disclosure. Show the format, never the credential.
+fn connection_details(request: &CreateRequest, destination: &Destination) -> Markup {
+    html! {
+        @match destination {
+            Destination::Ssh(target) => div { code { (access_line(request, &target.host, target.port)) } },
+            Destination::Api(policy) => div {
+                "value " code { bdi { (policy.format.prefix()) "…" (policy.format.suffix()) } }
+                ", pinned CA: " (if policy.ca_pem.is_some() { "yes" } else { "no" })
+            },
+            Destination::GithubToken(policy) => div {
+                "Mints tokens for " (github_token::app(&policy.app_id, policy.installation_id))
+            },
+            Destination::CommitSigning(_) | Destination::Release(_) => {},
+        }
+    }
+}
+
+/// The account, target, permission set and consequences of approving the request.
 fn destination_access(
     agent: &AgentName,
     request: &CreateRequest,
@@ -227,9 +250,14 @@ fn destination_access(
 ) -> Markup {
     match destination {
         Destination::Ssh(target) => html! {
-            span {
-                code { (access_line(request, &target.host, target.port)) }
-                @if target.mode == SshMode::Relay { " via the warden relay" }
+            @if let Access::Ssh { user, .. } = &request.access {
+                span { "SSH as " strong { bdi { (user) } }
+                    @if target.mode == SshMode::Relay { " via the warden relay" }
+                }
+                (can_modify_badge("files and services"))
+                @if target.mode == SshMode::Cert {
+                    span.detail { "Issued certificates stay valid until expiry. Open sessions can continue." }
+                }
             }
         },
         Destination::Api(policy) => html! {
@@ -239,10 +267,6 @@ fn destination_access(
                     (modify_line(&scope))
                 }
                 Err(message) => span { bdi { (message) } },
-            }
-            span.detail {
-                "value " code { bdi { (policy.format.prefix()) "…" (policy.format.suffix()) } }
-                ", pinned CA: " (if policy.ca_pem.is_some() { "yes" } else { "no" })
             }
         },
         Destination::CommitSigning(policy) => commit_signing::access(&policy.key_fingerprint),
@@ -263,7 +287,7 @@ fn destination_access(
 fn grant_access(grant: &ActiveGrant) -> Markup {
     match &grant.access {
         GrantAccess::Ssh(ssh) => {
-            html! { code { (access_line(&grant.request, &ssh.host, ssh.port)) } }
+            html! { span { "Run commands via SSH as " strong { bdi { (ssh.user) } } } }
         }
         GrantAccess::Api(api) => html! {
             span { (api_access(api)) }
@@ -275,8 +299,7 @@ fn grant_access(grant: &ActiveGrant) -> Markup {
         },
         GrantAccess::Relay(relay) => html! {
             span {
-                code { "ssh " bdi { (relay.user) "@" (relay.target) } }
-                " via the warden relay"
+                "Run commands as " strong { bdi { (relay.user) } } " via the warden relay"
             }
         },
         GrantAccess::CommitSigning(signing) => {

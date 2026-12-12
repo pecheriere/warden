@@ -60,10 +60,6 @@ fn end_states_show_the_mascot_in_a_halo_with_a_chip() {
         ("not_found", not_found()),
         ("unavailable", unavailable("x")),
         ("internal_error", internal_error()),
-        (
-            "grants_empty",
-            grants(&[], &[], &LinkHosts::default(), NOW, 0),
-        ),
         ("history_empty", history(&[], &LinkHosts::default())),
     ] {
         let html = page.into_string();

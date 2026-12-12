@@ -33,6 +33,13 @@ Migration 0015 preserves existing logins and rules. The operator must
 Upgrade the broker first and use a matching CLI. Take the backup above
 before starting. Downgrading requires restoring that backup.
 
+## Remembered permissions
+
+Existing single-repository GitHub rules keep their scope. No new access is
+enabled on upgrade. Check **Access** for active grants and remembered
+permissions. Restore a matching database backup when rolling back, since
+older brokers cannot read newer rule formats.
+
 ## Passkeys
 
 Migration 0014 preserves enrolled passkeys and indexes existing requests for

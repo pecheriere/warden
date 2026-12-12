@@ -1,36 +1,32 @@
-//! Authorizing and storing automatic GitHub decisions. Upstream verification is
+//! Authorizing and storing automatic decisions. Upstream verification is
 //! outside the database transaction. The rule and grant are rechecked at commit.
 
 use sqlx::{Row as _, SqliteConnection};
 use warden_broker_proto::github_token::GrantScope;
 use warden_broker_proto::{
-    AgentName, AutomaticApproval, CreateRequest, CreatedResponse, GithubTokenAccess, GrantAccess,
-    GrantView, Id, Window, fingerprint,
+    Access, AgentName, AutomaticApproval, CreateRequest, CreatedResponse, GithubTokenAccess,
+    GrantAccess, GrantView, Id, Window, fingerprint,
 };
 
-use super::{Rule, eligible, enrolled_key, require_installation};
+use super::{ExactScope, GithubScope, Rule, RuleTarget, enrolled_key, require_installation};
+use crate::approval::grant::checked_grant;
 use crate::audit::AuditEvent;
 use crate::github_app;
-use crate::policy::GithubTokenPolicy;
-use crate::requests::github_permissions::{self, StoredPermissions, extras_slot, full_set};
+use crate::policy::SshMode;
+use crate::requests::create::{Checked, check_key_unbound};
+use crate::requests::github_permissions::{self, StoredPermissions, full_set};
 use crate::requests::github_scope::{Resolution, resolution_event, resolution_of};
 use crate::requests::transition::detached;
 use crate::requests::{
-    RequestError, Requests, begin, github_extras_of, github_permissions_of, limits,
-    note_if_not_applied, record, stored_view,
+    Destination, PendingView, RequestError, Requests, begin, github_extras_of,
+    github_permissions_of, limits, note_if_not_applied, record, stored_view,
 };
+use crate::ssh_ca;
 
 struct Candidate {
     rule: Rule,
-    policy: GithubTokenPolicy,
-    resolution: Resolution,
-    scope: GrantScope,
-}
-
-struct Submission<'a> {
-    request: &'a CreateRequest,
-    permissions: &'a StoredPermissions,
-    slot: &'a str,
+    grant: GrantView,
+    resolution: Option<Resolution>,
 }
 
 struct Decision {
@@ -58,177 +54,212 @@ impl Requests {
         agent: &AgentName,
         key: &str,
         request: &CreateRequest,
-        access: &GithubTokenAccess,
-        permissions: &StoredPermissions,
-        slot: &str,
+        checked: &Checked,
     ) -> Result<Option<CreatedResponse>, RequestError> {
-        let [repo] = access.repositories.as_slice() else {
+        let Some(rule) = self.matching_rule(agent, &request.access).await? else {
             return Ok(None);
         };
-        let row = sqlx::query(
-            "SELECT * FROM current_automatic_rules
-             WHERE agent = ? AND repository = ? AND extras = ? AND state = 'enabled'",
-        )
-        .bind(agent.as_str())
-        .bind(repo.as_str())
-        .bind(extras_slot(access.extra_permissions.as_ref()))
-        .fetch_optional(&self.pool)
-        .await?;
-        let Some(row) = row else { return Ok(None) };
-        let rule = Rule::from_row(&row)?;
         let snapshot = &rule.scope;
-        if snapshot.agent != *agent
-            || !snapshot.repository.name.matches(repo)
-            || snapshot.extras != access.extra_permissions
+        if snapshot.key_fingerprint != key
+            || self.pending_in_slot(&checked.dedupe_key).await?.is_some()
         {
-            return Err(RequestError::Corrupt(
-                "automatic rule does not match its index".to_owned(),
-            ));
-        }
-        if snapshot.key_fingerprint != key || self.pending_in_slot(slot).await?.is_some() {
             return Ok(None);
         }
         let now = self.clock.now();
-        if snapshot.window_at(request.window, now).is_none() {
+        let Some(window) = snapshot.window_at(request.window, now) else {
             return Ok(None);
-        }
-        if snapshot.cap > Window::H1
-            || !eligible(&snapshot.permissions)
-            || snapshot.extras.as_ref().is_some_and(|set| !eligible(set))
-        {
-            return Err(RequestError::Corrupt(
-                "automatic rule scope is ineligible".to_owned(),
-            ));
-        }
-        if snapshot.permissions != permissions.full {
-            self.mark_rule_for_review(rule).await?;
-            return Ok(None);
-        }
+        };
         self.reserve_automatic_check(agent).await?;
+        let id = Id::random();
+        let (grant, resolution) = match (&snapshot.target, &request.access, &checked.permissions) {
+            (RuleTarget::Github(scope), Access::GithubToken(access), Some(permissions)) => {
+                let Some((grant, resolution)) = self
+                    .verified_github_grant(scope, access, permissions, window, now)
+                    .await?
+                else {
+                    self.mark_rule_for_review(rule).await?;
+                    return Ok(None);
+                };
+                (grant, Some(resolution))
+            }
+            (RuleTarget::Exact(scope), _, None) => {
+                let destination = self.destination(request).await?;
+                if ExactScope::new(&request.access, &destination, checked.release.as_ref())?
+                    != *scope
+                {
+                    self.mark_rule_for_review(rule).await?;
+                    return Ok(None);
+                }
+                let view = PendingView {
+                    id: id.clone(),
+                    agent: agent.clone(),
+                    request: request.clone(),
+                    fingerprint: fingerprint(agent, request),
+                    destination,
+                    release: checked.release.clone(),
+                    github: None,
+                    expires_at: now.saturating_add(crate::requests::PENDING_TTL_SECS),
+                };
+                if view.release.is_some() {
+                    self.recheck_release(&view).await?;
+                }
+                let ca = if matches!(&view.destination, Destination::Ssh(target) if target.mode != SshMode::Relay)
+                {
+                    Some(self.backend.ssh_ca().await?)
+                } else {
+                    None
+                };
+                let grant = checked_grant(&view, self.relay(), ca.as_ref(), window, now)
+                    .map_err(|(context, _)| RequestError::Internal(context))?;
+                (grant, None)
+            }
+            _ => {
+                return Err(RequestError::Corrupt(
+                    "automatic rule has the wrong kind".to_owned(),
+                ));
+            }
+        };
+        let candidate = Candidate {
+            rule,
+            grant,
+            resolution,
+        };
+        let (this, request, checked) = (self.clone(), request.clone(), checked.clone());
+        detached(async move {
+            this.issue_automatic(id, &request, &checked, &candidate)
+                .await
+        })
+        .await
+    }
+
+    async fn verified_github_grant(
+        &self,
+        snapshot: &GithubScope,
+        access: &GithubTokenAccess,
+        permissions: &StoredPermissions,
+        window: Window,
+        now: i64,
+    ) -> Result<Option<(GrantView, Resolution)>, RequestError> {
+        if snapshot.permissions != permissions.full || snapshot.extras != access.extra_permissions {
+            return Ok(None);
+        }
         let app = self.backend.github_app().await?;
         let policy = app.policy();
         if snapshot.app_digest != policy.destination_digest() || checks_changed(snapshot, &app) {
-            self.mark_rule_for_review(rule).await?;
             return Ok(None);
         }
         let resolution = resolution_of(
             github_app::resolve(&self.github, &app, &access.repositories, now).await,
             None,
         )?;
-        let Some(scope) = resolution.scope().filter(|scope| matches!(scope.list(), [verified] if
-            verified.id == snapshot.repository.id && verified.name.matches(&snapshot.repository.name)))
+        let Some(scope) = resolution
+            .scope()
+            .filter(|scope| same_repositories(scope, snapshot))
         else {
-            self.mark_rule_for_review(rule).await?;
             return Ok(None);
         };
         match require_installation(self, &app, &permissions.full, now).await {
             Ok(()) => {}
-            Err(RequestError::Rejected(_)) => {
-                self.mark_rule_for_review(rule).await?;
-                return Ok(None);
-            }
+            Err(RequestError::Rejected(_)) => return Ok(None),
             Err(other) => return Err(other),
         }
-        let candidate = Candidate {
-            rule,
-            policy,
-            resolution,
-            scope,
-        };
-        let (this, request, permissions, slot) = (
-            self.clone(),
-            request.clone(),
-            permissions.clone(),
-            slot.to_owned(),
-        );
-        detached(async move {
-            let submission = Submission {
-                request: &request,
-                permissions: &permissions,
-                slot: &slot,
-            };
-            this.issue_automatic(&submission, &candidate).await
-        })
-        .await
-    }
-
-    async fn issue_automatic(
-        &self,
-        submission: &Submission<'_>,
-        candidate: &Candidate,
-    ) -> Result<Option<CreatedResponse>, RequestError> {
-        let _change = self.recorded_change.lock().await;
-        let at = self.clock.now();
-        let (live, window) = {
-            let mut conn = self.pool.acquire().await?;
-            let Some(window) = current(&mut conn, submission, candidate, at).await? else {
-                return Ok(None);
-            };
-            let live = candidate.live(&mut conn, at).await?;
-            (live, window)
-        };
-        let snapshot = &candidate.rule.scope;
-        let requested = submission.request;
         let duration = i64::try_from(window.secs())
             .map_err(|_| RequestError::Internal("grant window out of range"))?;
-        let grant = match &live {
-            Live::Equivalent(grant) => grant.clone(),
-            Live::NeedsReview => return Ok(None),
-            Live::Vacant => GrantView {
+        Ok(Some((
+            GrantView {
                 grant_id: Id::random(),
-                not_before: at,
-                not_after: at
+                not_before: now,
+                not_after: now
                     .checked_add(duration)
                     .ok_or(RequestError::Internal("grant end out of range"))?,
-                access: GrantAccess::GithubToken(candidate.policy.grant(
-                    candidate.scope.clone(),
+                access: GrantAccess::GithubToken(policy.grant(
+                    scope,
                     snapshot.permissions.clone(),
                     snapshot.extras.clone(),
                 )),
             },
+            resolution,
+        )))
+    }
+
+    async fn issue_automatic(
+        &self,
+        id: Id,
+        requested: &CreateRequest,
+        checked: &Checked,
+        candidate: &Candidate,
+    ) -> Result<Option<CreatedResponse>, RequestError> {
+        let _change = self.recorded_change.lock().await;
+        let at = self.clock.now();
+        let live = {
+            let mut conn = self.pool.acquire().await?;
+            if !candidate.current(&mut conn, requested, checked, at).await? {
+                return Ok(None);
+            }
+            candidate.live(&mut conn, at).await?
+        };
+        let snapshot = &candidate.rule.scope;
+        let grant = match &live {
+            Live::Equivalent(grant) => grant.clone(),
+            Live::NeedsReview => return Ok(None),
+            Live::Vacant => candidate.grant.clone(),
         };
         let reused = matches!(live, Live::Equivalent(_));
-        let id = Id::random();
         let fp = fingerprint(&snapshot.agent, requested);
         let granted = grant_window(&grant)?;
         let transition = format!("automatic approval of request {id}");
-        let events = vec![
-            AuditEvent::RequestCreated {
-                id: id.clone(),
-                agent: snapshot.agent.clone(),
-                fingerprint: fp.clone(),
-                summary: format!(
-                    "GitHub {} for {}: {}",
-                    snapshot.repository.name, requested.window, requested.goal
-                ),
-                session: requested.session.as_ref().map(ToString::to_string),
+        let mut events = vec![AuditEvent::RequestCreated {
+            id: id.clone(),
+            agent: snapshot.agent.clone(),
+            fingerprint: fp.clone(),
+            summary: format!(
+                "{} for {}: {}",
+                checked.subject, requested.window, requested.goal
+            ),
+            session: requested.session.as_ref().map(ToString::to_string),
+        }];
+        if let Some(resolution) = &candidate.resolution {
+            events.push(resolution_event(&id, resolution));
+        }
+        events.push(AuditEvent::AutomaticallyApproved {
+            id: id.clone(),
+            grant_id: grant.grant_id.clone(),
+            rule_id: candidate.rule.id.clone(),
+            revision: candidate.rule.revision,
+            requested_secs: requested.window.secs(),
+            granted_secs: granted.secs(),
+            permissions: match &snapshot.target {
+                RuleTarget::Github(github) => github.permissions.to_string(),
+                RuleTarget::Exact(_) => checked.subject.clone(),
             },
-            resolution_event(&id, &candidate.resolution),
-            AuditEvent::AutomaticallyApproved {
-                id: id.clone(),
+            reused,
+        });
+        if matches!(grant.access, GrantAccess::Ssh(_)) {
+            events.push(AuditEvent::CertIssued {
+                key_id: ssh_ca::key_id(&snapshot.agent, &grant.grant_id),
                 grant_id: grant.grant_id.clone(),
-                rule_id: candidate.rule.id.clone(),
-                revision: candidate.rule.revision,
-                requested_secs: requested.window.secs(),
-                granted_secs: granted.secs(),
-                permissions: snapshot.permissions.to_string(),
-                reused,
-            },
-        ];
+                not_after: grant.not_after,
+            });
+        }
         record(&self.audit, events, &transition).await?;
         let applied = async {
             let mut tx = begin(&self.pool).await?;
             let now = self.clock.now();
-            if current(&mut tx, submission, candidate, now)
-                .await?
-                .is_none()
+            if !candidate.current(&mut tx, requested, checked, now).await?
                 || now < at
                 || grant.not_after <= now
                 || candidate.live(&mut tx, now).await? != live
             {
                 return Err(RequestError::Contended);
             }
-            limits::check(&mut tx, &self.limits, &snapshot.agent, submission.slot, now).await?;
+            limits::check(
+                &mut tx,
+                &self.limits,
+                &snapshot.agent,
+                &checked.dedupe_key,
+                now,
+            )
+            .await?;
             let decision = Decision {
                 response: CreatedResponse {
                     id,
@@ -243,7 +274,11 @@ impl Requests {
                 grant,
                 window: granted,
             };
-            store_decision(&mut tx, submission, candidate, &decision, now).await?;
+            store_decision(&mut tx, requested, checked, candidate, &decision, now).await?;
+            if !reused && checked.release.is_some() {
+                crate::requests::release_approval::insert_steps(&mut tx, &decision.grant.grant_id)
+                    .await?;
+            }
             tx.commit().await?;
             Ok(decision.response)
         }
@@ -263,7 +298,8 @@ fn grant_window(grant: &GrantView) -> Result<Window, RequestError> {
 
 async fn store_decision(
     conn: &mut SqliteConnection,
-    submission: &Submission<'_>,
+    request: &CreateRequest,
+    checked: &Checked,
     candidate: &Candidate,
     decision: &Decision,
     now: i64,
@@ -279,20 +315,31 @@ async fn store_decision(
     .bind(id.as_str())
     .bind(agent.as_str())
     .bind(decision.response.fingerprint.as_str())
-    .bind(submission.slot)
-    .bind(serde_json::to_string(submission.request)?)
+    .bind(&checked.dedupe_key)
+    .bind(serde_json::to_string(request)?)
     .bind(format!("automatic:{}", id.as_str()))
     .bind(now)
     .bind(grant.not_after)
     .bind(now)
     .execute(&mut *conn)
     .await?;
-    sqlx::query("INSERT INTO github_repositories (request_id, resolution) VALUES (?, ?)")
-        .bind(id.as_str())
-        .bind(serde_json::to_string(&candidate.resolution)?)
-        .execute(&mut *conn)
-        .await?;
-    github_permissions::store(conn, id, submission.permissions).await?;
+    if let Some(resolution) = &candidate.resolution {
+        sqlx::query("INSERT INTO github_repositories (request_id, resolution) VALUES (?, ?)")
+            .bind(id.as_str())
+            .bind(serde_json::to_string(resolution)?)
+            .execute(&mut *conn)
+            .await?;
+    }
+    if let Some(permissions) = &checked.permissions {
+        github_permissions::store(conn, id, permissions).await?;
+    }
+    if let Some(facts) = &checked.release {
+        sqlx::query("INSERT INTO release_facts (request_id, facts) VALUES (?, ?)")
+            .bind(id.as_str())
+            .bind(serde_json::to_string(facts)?)
+            .execute(&mut *conn)
+            .await?;
+    }
     if !decision.reused() {
         let duration = i64::try_from(decision.window.secs())
             .map_err(|_| RequestError::Internal("grant window out of range"))?;
@@ -324,7 +371,7 @@ async fn store_decision(
     Ok(())
 }
 
-fn checks_changed(snapshot: &super::RuleScope, app: &crate::policy::GithubAppKey) -> bool {
+fn checks_changed(snapshot: &GithubScope, app: &crate::policy::GithubAppKey) -> bool {
     snapshot
         .extras
         .as_ref()
@@ -333,64 +380,105 @@ fn checks_changed(snapshot: &super::RuleScope, app: &crate::policy::GithubAppKey
             != snapshot.permissions
 }
 
-async fn current(
-    conn: &mut SqliteConnection,
-    submission: &Submission<'_>,
-    candidate: &Candidate,
-    now: i64,
-) -> Result<Option<Window>, RequestError> {
-    let snapshot = &candidate.rule.scope;
-    let still_enabled: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM automatic_rules WHERE id = ? AND generation = ? AND state = 'enabled')
-         AND NOT EXISTS(SELECT 1 FROM requests WHERE dedupe_key = ? AND status = 'pending')",
-    )
-    .bind(candidate.rule.id.as_str())
-    .bind(candidate.rule.generation)
-    .bind(submission.slot)
-    .fetch_one(&mut *conn)
-    .await?;
-    if !still_enabled
-        || enrolled_key(conn, &snapshot.agent).await?.as_ref() != Some(&snapshot.key_fingerprint)
-    {
-        return Ok(None);
-    }
-    Ok(snapshot.window_at(submission.request.window, now))
+fn same_repositories(scope: &GrantScope, snapshot: &GithubScope) -> bool {
+    scope.list().len() == snapshot.repositories.len()
+        && snapshot.repositories.iter().all(|repo| {
+            scope
+                .covering(&repo.name)
+                .is_some_and(|found| found.id == repo.id)
+        })
 }
 
 impl Candidate {
-    async fn live(&self, conn: &mut SqliteConnection, now: i64) -> Result<Live, RequestError> {
+    async fn current(
+        &self,
+        conn: &mut SqliteConnection,
+        request: &CreateRequest,
+        checked: &Checked,
+        now: i64,
+    ) -> Result<bool, RequestError> {
         let snapshot = &self.rule.scope;
+        let still_enabled: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM automatic_rules WHERE id = ? AND generation = ? AND revision = ? AND state = 'enabled')
+             AND NOT EXISTS(SELECT 1 FROM requests WHERE dedupe_key = ? AND status = 'pending')",
+        )
+        .bind(self.rule.id.as_str())
+        .bind(self.rule.generation)
+        .bind(self.rule.revision)
+        .bind(&checked.dedupe_key)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !still_enabled
+            || now < self.grant.not_before
+            || self.grant.not_after <= now
+            || enrolled_key(conn, &snapshot.agent).await?.as_ref()
+                != Some(&snapshot.key_fingerprint)
+            || snapshot.window_at(request.window, now).is_none()
+        {
+            return Ok(false);
+        }
+        if let Access::Ssh {
+            target, public_key, ..
+        } = &request.access
+        {
+            check_key_unbound(conn, &snapshot.agent, target, public_key, now).await?;
+        }
+        Ok(true)
+    }
+
+    async fn live(&self, conn: &mut SqliteConnection, now: i64) -> Result<Live, RequestError> {
+        // These grants may coexist. SSH must always bind a fresh ephemeral key.
+        let kind = match &self.grant.access {
+            GrantAccess::Api(_) | GrantAccess::Relay(_) | GrantAccess::Ssh(_) => {
+                return Ok(Live::Vacant);
+            }
+            GrantAccess::CommitSigning(_) => "commit_signing",
+            GrantAccess::Release(_) => "release",
+            GrantAccess::GithubToken(_) => "github_token",
+        };
         let rows = sqlx::query(
             "SELECT view FROM grants WHERE agent = ? AND revoked_at IS NULL AND not_after > ?
-             AND json_extract(view, '$.access.kind') = 'github_token'",
+             AND json_extract(view, '$.access.kind') = ?",
         )
-        .bind(snapshot.agent.as_str())
+        .bind(self.rule.scope.agent.as_str())
         .bind(now)
+        .bind(kind)
         .fetch_all(conn)
         .await?;
         let mut answer = Live::Vacant;
         for row in rows {
             let view: String = row.try_get("view")?;
             let view = stored_view(&view)?;
-            let GrantAccess::GithubToken(grant) = &view.access else {
-                return Err(RequestError::Corrupt(
-                    "GitHub grant changed kind".to_owned(),
-                ));
-            };
-            if !grant.repositories.overlaps(&self.scope) {
-                continue;
+            match (&view.access, &self.grant.access) {
+                (GrantAccess::GithubToken(grant), GrantAccess::GithubToken(new)) => {
+                    let RuleTarget::Github(snapshot) = &self.rule.scope.target else {
+                        return Err(RequestError::Corrupt("GitHub rule changed kind".to_owned()));
+                    };
+                    if !grant.repositories.overlaps(&new.repositories) {
+                        continue;
+                    }
+                    if grant.repositories.is_legacy() {
+                        return Ok(Live::NeedsReview);
+                    }
+                    if github_extras_of(grant)? != snapshot.extras {
+                        continue;
+                    }
+                    if !same_repositories(&grant.repositories, snapshot)
+                        || github_permissions_of(grant)? != snapshot.permissions
+                        || grant.digest != snapshot.app_digest
+                    {
+                        return Ok(Live::NeedsReview);
+                    }
+                }
+                (GrantAccess::Release(old), GrantAccess::Release(new))
+                    if !old.repository.matches(&new.repository) || old.tag != new.tag =>
+                {
+                    continue;
+                }
+                _ if view.access != self.grant.access => return Ok(Live::NeedsReview),
+                _ => {}
             }
-            if grant.repositories.is_legacy() {
-                return Ok(Live::NeedsReview);
-            }
-            if github_extras_of(grant)? != snapshot.extras {
-                continue;
-            }
-            if answer != Live::Vacant
-                || grant.repositories != self.scope
-                || github_permissions_of(grant)? != snapshot.permissions
-                || grant.digest != snapshot.app_digest
-            {
+            if answer != Live::Vacant {
                 return Ok(Live::NeedsReview);
             }
             answer = Live::Equivalent(view);

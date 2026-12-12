@@ -1,0 +1,216 @@
+//! Exact rule matching, agent revocation and owner removal.
+
+#[path = "../common/automatic.rs"]
+mod ceremony;
+
+use axum::http::{Method, StatusCode};
+use serde_json::json;
+use ssh_key::{Algorithm, PrivateKey};
+use warden_broker::policy::RelayCredential;
+use warden_broker::testkit::{FakeBackend, TestBroker};
+use warden_broker_proto::{
+    Access, AutomaticApproval, GrantAccess, GrantView, Id, RequestStatus, Window,
+};
+use zeroize::Zeroizing;
+
+use super::status;
+use ceremony::{AGENT, create, enable, revoke, submit};
+
+async fn start() -> (TestBroker, PrivateKey) {
+    let broker = TestBroker::new().await;
+    let key = broker.add_signing_agent(AGENT, Algorithm::Ed25519).await;
+    (broker, key)
+}
+
+async fn grant(broker: &TestBroker, id: &Id) -> GrantView {
+    let RequestStatus::Approved(view) = status(broker, id).await else {
+        panic!("expected approval")
+    };
+    view
+}
+
+async fn remove(broker: &TestBroker, id: &Id) {
+    let response = broker
+        .post_json(&format!("/automatic/{id}/delete"), &json!({}))
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+}
+
+#[tokio::test]
+async fn certificate_rule_survives_agent_revoke_but_never_shares_a_live_key_or_another_user() {
+    let (broker, key) = start().await;
+    let request = TestBroker::pi_request("Check backups", Window::M15);
+    let (id, rule) = enable(&broker, &key, &request).await;
+    assert_eq!(
+        submit(&broker, &key, &request).await.status,
+        StatusCode::CONFLICT
+    );
+    revoke(&broker, &key, &grant(&broker, &id).await.grant_id).await;
+    let later = TestBroker::pi_request("Check disk space", Window::D1);
+    let next = create(&broker, &key, &later).await;
+    assert_eq!(next.automatic, Some(AutomaticApproval::Granted));
+    let view = grant(&broker, &next.id).await;
+    assert_eq!(view.not_after - view.not_before, 900);
+    assert!(matches!(view.access, GrantAccess::Ssh(_)));
+    assert_eq!(broker.audit_events("cert_issued").len(), 2);
+    let mut other = TestBroker::pi_request("Check disk space", Window::M15);
+    if let Access::Ssh { user, .. } = &mut other.access {
+        *user = "admin".parse().unwrap();
+    }
+    assert_eq!(create(&broker, &key, &other).await.automatic, None);
+    remove(&broker, &rule).await;
+    assert_eq!(status(&broker, &next.id).await, RequestStatus::Revoked);
+}
+
+#[tokio::test]
+async fn relay_rule_matches_fresh_keys_but_stops_on_host_key_change() {
+    let (broker, key) = start().await;
+    broker.backend.set_relay_target(
+        FakeBackend::relay_target(),
+        RelayCredential::Password(Zeroizing::new("fixture-password".to_owned())),
+    );
+    let (id, _) = enable(
+        &broker,
+        &key,
+        &TestBroker::relay_request("Back up", Window::M15),
+    )
+    .await;
+    let next = create(
+        &broker,
+        &key,
+        &TestBroker::relay_request("Retry", Window::M15),
+    )
+    .await;
+    assert_eq!(next.automatic, Some(AutomaticApproval::Granted));
+    assert!(matches!(
+        grant(&broker, &next.id).await.access,
+        GrantAccess::Relay(_)
+    ));
+    broker.backend.set_relay_target(
+        FakeBackend::relay_target(),
+        RelayCredential::Password(Zeroizing::new("fixture-password".to_owned())),
+    );
+    let changed = create(
+        &broker,
+        &key,
+        &TestBroker::relay_request("Retry", Window::M15),
+    )
+    .await;
+    assert_eq!(changed.automatic, None);
+    for ended in [id, next.id] {
+        assert_eq!(status(&broker, &ended).await, RequestStatus::Revoked);
+    }
+}
+
+#[tokio::test]
+async fn api_rule_limits_method_and_path_and_removal_ends_original_and_new_grants() {
+    let (broker, key) = start().await;
+    let mut policy = FakeBackend::example_api_secret();
+    policy.methods = vec![Method::POST, Method::GET];
+    "/v1/".clone_into(&mut policy.path_prefix);
+    broker
+        .backend
+        .set_api_secret(policy, "fixture-key-0123456789abcdef");
+    let mut request = TestBroker::api_request("github", "List issues", Window::M15);
+    if let Access::Api {
+        methods,
+        path_prefix,
+        ..
+    } = &mut request.access
+    {
+        *methods = Some(vec!["GET".to_owned()]);
+        *path_prefix = Some("/v1/issues".to_owned());
+    }
+    let (id, rule) = enable(&broker, &key, &request).await;
+    let next = create(&broker, &key, &request).await;
+    assert_eq!(next.automatic, Some(AutomaticApproval::Granted));
+    assert!(matches!(
+        grant(&broker, &next.id).await.access,
+        GrantAccess::Api(_)
+    ));
+    let mut wider = request.clone();
+    if let Access::Api { path_prefix, .. } = &mut wider.access {
+        *path_prefix = None;
+    }
+    assert_eq!(create(&broker, &key, &wider).await.automatic, None);
+    let mut write = request.clone();
+    if let Access::Api { methods, .. } = &mut write.access {
+        *methods = Some(vec!["POST".to_owned()]);
+    }
+    assert_eq!(create(&broker, &key, &write).await.automatic, None);
+    remove(&broker, &rule).await;
+    for ended in [id, next.id] {
+        assert_eq!(status(&broker, &ended).await, RequestStatus::Revoked);
+    }
+    assert_eq!(create(&broker, &key, &request).await.automatic, None);
+}
+
+#[tokio::test]
+async fn signing_rule_reuses_one_live_grant_and_issues_again_after_revoke() {
+    let (broker, key) = start().await;
+    let request = TestBroker::commit_signing_request("Sign commits", Window::M15);
+    let (id, _) = enable(&broker, &key, &request).await;
+    let first = grant(&broker, &id).await;
+    let next = create(&broker, &key, &request).await;
+    assert_eq!(next.automatic, Some(AutomaticApproval::Reused));
+    assert_eq!(grant(&broker, &next.id).await, first);
+    revoke(&broker, &key, &first.grant_id).await;
+    let later = create(&broker, &key, &request).await;
+    assert_eq!(later.automatic, Some(AutomaticApproval::Granted));
+    assert_ne!(grant(&broker, &later.id).await.grant_id, first.grant_id);
+}
+
+#[tokio::test]
+async fn unreadable_rule_refuses_and_audits_instead_of_issuing() {
+    let (broker, key) = start().await;
+    let request = TestBroker::pi_request("Check backups", Window::M15);
+    let (_, rule) = enable(&broker, &key, &request).await;
+    sqlx::query("UPDATE automatic_rule_versions SET scope = '{}' WHERE rule_id = ?")
+        .bind(rule.as_str())
+        .execute(&broker.state().pool)
+        .await
+        .unwrap();
+    let next = TestBroker::pi_request("Retry", Window::M15);
+    assert_eq!(
+        submit(&broker, &key, &next).await.status,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(broker.audit_events("cert_issued").len(), 1);
+    assert_eq!(
+        broker.audit_events("error").last().unwrap()["context"],
+        "automatic approval"
+    );
+}
+
+#[tokio::test]
+async fn access_keeps_the_rule_visible_without_a_grant_and_removes_it_on_confirmation() {
+    let (broker, key) = start().await;
+    let request = TestBroker::pi_request("Check backups", Window::M15);
+    let (id, rule) = enable(&broker, &key, &request).await;
+    let first = broker.get("/grants").await;
+    assert!(first.body.contains("Rule linked"));
+    assert!(!first.body.contains("Auto-approved"));
+    revoke(&broker, &key, &grant(&broker, &id).await.grant_id).await;
+    let idle = broker.get("/grants").await;
+    assert!(idle.body.contains("No active grants."));
+    assert!(idle.body.contains("Always approved"));
+    assert!(idle.body.contains(&format!("data-remove-rule=\"{rule}\"")));
+    assert!(idle.body.contains("Remove rule and revoke grants"));
+    let edit = broker.get(&format!("/automatic?edit={rule}")).await;
+    assert_eq!(edit.status, StatusCode::OK);
+    assert!(edit.body.contains("Edit limits"));
+    assert!(!edit.body.contains("Extra GitHub permissions"));
+    let later = create(
+        &broker,
+        &key,
+        &TestBroker::pi_request("Another check", Window::M15),
+    )
+    .await;
+    let active = broker.get("/grants").await;
+    assert!(active.body.contains("Auto-approved"));
+    remove(&broker, &rule).await;
+    assert_eq!(status(&broker, &later.id).await, RequestStatus::Revoked);
+    let empty = broker.get("/grants").await;
+    assert!(empty.body.contains("No saved rules."));
+    assert!(!empty.body.contains(rule.as_str()));
+}

@@ -58,7 +58,7 @@ and secure by construction.
 
 ## 3. Non-goals (v1)
 
-- Standing credentials. Optional [automatic GitHub approvals](github-app.md#automatic-approvals)
+- Standing credentials. Optional [automatic approvals](github-app.md#automatic-approvals)
   issue ordinary expiring grants under a rule the owner reviewed with a passkey.
 - Multiple approvers, quorum, teams, RBAC.
 - Keystroke/session recording for SSH (session start/end and bytes only).
@@ -665,7 +665,12 @@ github (CAN MODIFY: POST, PUT)`.
 
 ### Active grants and live activity
 
-The Active grants page lists a card per active grant with its Revoke button,
+The Access page lists saved rules independently of live grants. A rule can
+issue access even when no grants are active, so the page keeps polling while
+empty. Removing a rule requires confirmation and revokes its grants. During
+confirmation the page defers live updates to keep the dialog in place.
+
+The page lists a card per active grant with its Revoke button,
 and under each what the grant is doing right now, from the relay's live
 sessions and the proxy's calls in flight: for a relay grant each open session
 (start time, bytes to and from the target, idle time), for an API grant each call in

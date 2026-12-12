@@ -35,18 +35,19 @@ pub(super) struct Attached<'a> {
 }
 
 /// What checking a request against policy found.
-struct Checked {
+#[derive(Clone)]
+pub(super) struct Checked {
     read: Option<warden_broker_proto::ApiGrant>,
     /// The slot an agent's pending request for the same thing holds.
-    dedupe_key: String,
+    pub(super) dedupe_key: String,
     /// What the request asks for, in the owner's notification.
-    subject: String,
+    pub(super) subject: String,
     /// What GitHub said about a release, to store with the request.
-    release: Option<ReleaseFacts>,
+    pub(super) release: Option<ReleaseFacts>,
     /// The agent's pending request in the slot, found before GitHub was asked.
     existing: Option<CreatedResponse>,
     /// A GitHub token request's permissions, to store with it.
-    permissions: Option<StoredPermissions>,
+    pub(super) permissions: Option<StoredPermissions>,
 }
 
 /// Attempts to claim the pending slot when racing other creates.
@@ -185,26 +186,43 @@ impl Requests {
         }
         let Some(key) = key else { return Ok(None) };
         let slot = &checked.dedupe_key;
-        if let Some(scope) = checked.read.take()
-            && key == format!("device:{agent}")
+        // An operator-enrolled GET always keeps its exact URL and request
+        // restrictions. Only a miss can fall through to a separate owner rule.
+        if key == format!("device:{agent}")
+            && let Some(scope) = checked.read.take()
+            && let Some(created) = self.device_read(agent, req, scope, slot).await?
         {
-            return self.device_read(agent, req, scope, slot).await;
+            return Ok(Some(created));
         }
-        let (Some(permissions), Access::GithubToken(access)) =
-            (checked.permissions.as_ref(), &req.access)
-        else {
-            return Ok(None);
-        };
         self.expire_due(Scope::Dedupe(slot.clone())).await?;
-        let decision = self
-            .automatic_request(agent, key, req, access, permissions, slot)
-            .await;
-        if let Err(RequestError::Limited(refusal)) = &decision {
-            self.record_refusal(agent, *refusal).await;
-        } else if let Err(e) = &decision {
-            self.remember_failed_request(agent, req, e).await;
+        let decision = Box::pin(self.automatic_request(agent, key, req, checked)).await;
+        if let Err(error) = &decision {
+            self.record_rule_failure(agent, req, error).await;
         }
         decision
+    }
+
+    async fn record_rule_failure(
+        &self,
+        agent: &AgentName,
+        req: &CreateRequest,
+        error: &RequestError,
+    ) {
+        if let RequestError::Limited(refusal) = error {
+            self.record_refusal(agent, *refusal).await;
+        } else if matches!(req.access, Access::GithubToken(_)) {
+            self.remember_failed_request(agent, req, error).await;
+        } else {
+            // A corrupt rule or failed policy read must leave evidence,
+            // without quoting any stored data or backend error.
+            let event = AuditEvent::Error {
+                context: "automatic approval".to_owned(),
+                message: format!("rule check failed for {agent}"),
+            };
+            self.automatic_refusals
+                .record(&self.audit, agent, self.clock.now(), 1, event)
+                .await;
+        }
     }
 
     async fn remember_failed_request(
@@ -608,7 +626,7 @@ pub(super) const LIVE_SSH_KEYS: &str = "\
 /// # Errors
 /// [`RequestError::KeyInUse`]; storage failures; [`RequestError::Corrupt`]
 /// for a stored key that no longer parses.
-async fn check_key_unbound(
+pub(super) async fn check_key_unbound(
     conn: &mut SqliteConnection,
     agent: &AgentName,
     target: &TargetName,

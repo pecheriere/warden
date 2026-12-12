@@ -4,12 +4,11 @@ use maud::{Markup, html};
 use warden_broker_proto::GrantAccess;
 
 use super::super::LiveGrant;
-use super::end_states::end_state;
 use super::format::{bytes, idle_label};
 use super::stated::stated_lines;
 use super::{
-    Chip, Nav, clock, commit_signing, empty_icon, ends, fingerprint_forms, github_token,
-    grant_access, layout, release,
+    Nav, clock, commit_signing, ends, fingerprint_forms, github_token, grant_access, layout,
+    release,
 };
 use crate::requests::{ActiveGrant, LinkHosts, renewable};
 
@@ -137,84 +136,107 @@ fn unwritten_warning(unwritten: i64) -> Markup {
     }
 }
 
-/// Active grants, one card each, with what each is doing now (`live`, one
-/// entry per grant) and revoke buttons, under a warning if `unwritten` audit
-/// entries are waiting for the log.
-#[must_use]
-pub fn grants(
+/// Render the list without saved approvals for standalone page fixtures.
+#[cfg(test)]
+pub(in crate::approval) fn grants(
     grants: &[ActiveGrant],
     live: &[LiveGrant<'_>],
     hosts: &LinkHosts,
     now: i64,
     unwritten: i64,
 ) -> Markup {
-    if grants.is_empty() {
-        let content = end_state(
-            &Chip {
-                icon: empty_icon(),
-                text: "None active",
-            },
-            "Active grants",
-            &html! { "No active grants. A grant shows here once you approve a request." },
-            None,
-        );
-        let content = html! { (unwritten_warning(unwritten)) (content) };
-        return layout("Active grants", Some(Nav::Grants), false, &content);
-    }
+    access(
+        grants,
+        live,
+        hosts,
+        now,
+        unwritten,
+        &super::automatic::saved(&[], now),
+    )
+}
+
+/// A saved rule can grant access again even when its last grant has ended.
+pub(in crate::approval) fn access(
+    grants: &[ActiveGrant],
+    live: &[LiveGrant<'_>],
+    hosts: &LinkHosts,
+    now: i64,
+    unwritten: i64,
+    rules: &Markup,
+) -> Markup {
     let content = html! {
-        main.wide {
-            h1 { "Active grants" }
+        main.access {
+            h1 { "Access" }
             (unwritten_warning(unwritten))
-            @for grant in grants {
-                section class=(if grant.automatic_rule.is_some() { "card grant automatic-grant" } else { "card grant" }) {
-                    div.field.tight {
-                        span.who #(format!("agent-{}", grant.grant_id)) { bdi { (grant.agent) } }
-                        (grant_access(grant))
-                        (stated_lines(&grant.request, hosts))
-                        div.meta {
-                            span { "Fingerprint " (fingerprint_forms(&grant.fingerprint)) }
-                            @if matches!(
-                                grant.access,
-                                GrantAccess::CommitSigning(_)
-                                    | GrantAccess::GithubToken(_)
-                                    | GrantAccess::Release(_)
-                            ) || grant.not_after.saturating_sub(now) >= 86_400 {
-                                (ends(grant.not_after, now))
-                            } @else {
-                                span {
-                                    "Ends " (clock(grant.not_after))
-                                    " (in " (((grant.not_after - now).max(0) + 59) / 60) " min)"
-                                }
-                            }
-                            span #(format!("grant-{}", grant.grant_id)) {
-                                "Grant " code { (grant.grant_id) }
-                            }
-                        }
-                    }
-                    // Every button reads "Revoke"; the description says whose
-                    // grant and which one.
-                    div.grant-actions {
-                        @if let Some(rule) = &grant.automatic_rule {
-                            button.revoke type="button" data-stop-rule=(format!("/automatic/{rule}/pause"))
-                                aria-describedby=(format!("agent-{0} grant-{0}", grant.grant_id)) { "Pause rule and revoke" }
-                        } @else if renewable(&grant.access) {
-                            button.renew type="button" data-grant=(grant.grant_id)
-                                aria-describedby=(format!("agent-{0} grant-{0}", grant.grant_id)) { "Renew" }
-                        }
-                        button.revoke type="button" data-grant=(grant.grant_id)
-                            aria-describedby=(format!("agent-{0} grant-{0}", grant.grant_id)) {
-                                @if grant.automatic_rule.is_some() { "Revoke this grant" } @else { "Revoke" }
-                            }
-                    }
-                    @if grant.automatic_rule.is_some() {
-                        p.detail { "An enabled rule can approve the agent’s next request." }
-                    }
-                    // Under the details and the button, across the card.
-                    (live_area(grant, live.iter().find(|l| l.grant_id == grant.grant_id)))
-                }
+            h2 { "Active now" }
+            @if grants.is_empty() {
+                p.lead { "No active grants." }
             }
+            @for grant in grants {
+                (grant_card(grant, live.iter().find(|l| l.grant_id == grant.grant_id), hosts, now))
+            }
+            h2 #saved { "Always approved" }
+            (rules)
             p.result #result role="status" {}
         }
     };
-    layout("Active grants", Some(Nav::Grants), true, &content)
+    layout("Access", Some(Nav::Grants), true, &content)
+}
+
+fn grant_card(
+    grant: &ActiveGrant,
+    live: Option<&LiveGrant<'_>>,
+    hosts: &LinkHosts,
+    now: i64,
+) -> Markup {
+    let description = format!("agent-{0} grant-{0}", grant.grant_id);
+    html! {
+        section.card.grant {
+            div.meta {
+                @if grant.auto_approved && grant.automatic_rule.is_none() {
+                    span.chip { "Operator-approved GET" }
+                } @else if grant.automatic_rule.is_some() {
+                    span.chip { @if grant.auto_approved { "Auto-approved" } @else { "Rule linked" } }
+                }
+                @if grant.not_after.saturating_sub(now) >= 86_400 {
+                    (ends(grant.not_after, now))
+                } @else {
+                    span {
+                        "Ends " (clock(grant.not_after))
+                        " (in " (((grant.not_after - now).max(0) + 59) / 60) " min)"
+                    }
+                }
+            }
+            div.field.tight {
+                span.who #(format!("agent-{}", grant.grant_id)) {
+                    bdi { (grant.agent) }
+                    @if let warden_broker_proto::Access::Ssh { target, .. } = &grant.request.access {
+                        " → " bdi { (target) }
+                    }
+                }
+                (grant_access(grant))
+                span.detail { bdi { (grant.request.goal) } }
+            }
+            (live_area(grant, live))
+            div.grant-actions {
+                details.disclosure {
+                    summary { "Details" }
+                    (stated_lines(&grant.request, hosts))
+                    @if let GrantAccess::Ssh(ssh) = &grant.access {
+                        div { code { (super::access_line(&grant.request, &ssh.host, ssh.port)) } }
+                    }
+                    div { "Fingerprint " (fingerprint_forms(&grant.fingerprint)) }
+                    span #(format!("grant-{}", grant.grant_id)) {
+                        "Grant " code { (grant.grant_id) }
+                    }
+                }
+                @if !grant.auto_approved && grant.automatic_rule.is_none() && renewable(&grant.access) {
+                    button.renew type="button" data-grant=(grant.grant_id)
+                        aria-describedby=(description) { "Renew" }
+                }
+                button.revoke type="button" data-grant=(grant.grant_id)
+                    aria-describedby=(description) { "Revoke grant" }
+            }
+        }
+    }
 }

@@ -31,7 +31,7 @@ use self::passkeys::{ApprovalBinding, PasskeyError};
 
 mod automatic;
 mod github_token;
-mod grant;
+pub(crate) mod grant;
 pub mod pages;
 pub mod passkeys;
 mod pending;
@@ -392,7 +392,17 @@ fn passkey_error(e: &PasskeyError) -> Response {
 async fn approve_page(State(state): State<AppState>, Path(token): Path<String>) -> Response {
     match state.requests.pending_for_token(&token).await {
         Ok(view) => {
-            pages::approve(&view, state.requests.link_hosts(), state.clock.now()).into_response()
+            let can_remember = match state.requests.can_remember(&view.agent).await {
+                Ok(value) => value,
+                Err(e) => return internal_page("rule eligibility", &e),
+            };
+            pages::for_identity(
+                &view,
+                state.requests.link_hosts(),
+                state.clock.now(),
+                can_remember,
+            )
+            .into_response()
         }
         Err(RequestError::NotFound) => match state.requests.is_cancelled(&token).await {
             Ok(true) => (StatusCode::NOT_FOUND, pages::cancelled()).into_response(),
@@ -437,7 +447,23 @@ async fn grants_page(State(state): State<AppState>) -> Response {
             let now = state.clock.now();
             let live = live_grants(&grants, &sessions, &calls, now);
             let hosts = state.requests.link_hosts();
-            pages::grants(&grants, &live, hosts, now, unwritten).into_response()
+            let rules = match state.requests.automatic_rules().await {
+                Ok(rules) => pages::automatic::saved(&rules, now),
+                Err(e) => return internal_page("saved rules", &e),
+            };
+            let reads = sqlx::query_as::<_, (String, String, String)>(
+                "SELECT d.agent, d.secret, d.url FROM device_reads d
+                 JOIN agent_identities a ON a.name = d.agent
+                 WHERE a.auth_kind = 'device' AND a.revoked_at IS NULL
+                 ORDER BY d.agent, d.secret, d.url",
+            )
+            .fetch_all(&state.pool)
+            .await;
+            let saved = match reads {
+                Ok(reads) => pages::automatic::with_device_reads(&rules, &reads),
+                Err(e) => return internal_page("device reads", &e),
+            };
+            pages::access(&grants, &live, hosts, now, unwritten, &saved).into_response()
         }
         (Err(e), _) | (_, Err(e)) => internal_page("grants page", &e),
     }

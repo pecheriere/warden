@@ -415,3 +415,70 @@ async fn enrolled_device_reuses_reviewed_rule_without_a_local_key() {
     state.requests.revoke_agent(&agent).await.unwrap();
     assert_eq!(send().await.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn automatic_rule_for_a_set_requires_the_whole_set() {
+    const OTHER: &str = "example-owner/another-repo";
+    let (broker, upstream, key) = start().await;
+    let mut authenticator = broker.enroll_soft_passkey().await;
+    let app = warden_broker::testkit::github_app::app_with_permissions(
+        warden_broker::policy::GithubPermissionPolicy {
+            default: super::permissions::set(super::extras::LEGACY),
+            allowed_extras: super::permissions::set("checks:write"),
+        },
+    );
+    broker.backend.set_github_app(Some(app));
+    let request = TestBroker::github_token_request_with_extras(
+        "Update both projects",
+        Window::M15,
+        &[REPO, OTHER],
+        "checks:write",
+    );
+    let first = parsed(&create(&broker, &key, &request).await);
+    let token = warden_broker::testkit::CapturingNotifier::token(&broker.capture.next().await);
+    let resolve =
+        || upstream.script_github_token(super::resolved(&broker, &[(1001, REPO), (1002, OTHER)]));
+    resolve();
+    resolve();
+    let review = broker.get(&format!("/approve/{token}/automatic")).await;
+    let mut combined = input();
+    combined["rule"]["repositories"] = json!([REPO, OTHER]);
+    combined["rule"]["extras"] = json!("checks:write");
+    combined["approval"] = json!({"token": token, "window": "15m"});
+    resolve();
+    let begun = broker
+        .post_json(
+            "/automatic/begin",
+            &json!({"input":combined,"digest":digest(&review)}),
+        )
+        .await;
+    let (ceremony, credential) = TestBroker::sign(&mut authenticator, &begun);
+    resolve();
+    let finish = broker
+        .post_json(
+            "/automatic/finish",
+            &json!({"input":combined,"ceremony":ceremony,"credential":credential}),
+        )
+        .await;
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
+    let grant = granted(&broker, &first.id).await;
+    assert_eq!(broker.audit_events("automatic_rule_enabled").len(), 1);
+    broker.clock.advance(grant.not_after - broker.clock.now());
+    resolve();
+    let again = TestBroker::github_token_request_with_extras(
+        "Check both projects",
+        Window::M15,
+        &[OTHER, REPO],
+        "checks:write",
+    );
+    let approved = parsed(&create(&broker, &key, &again).await);
+    assert_eq!(approved.automatic, Some(AutomaticApproval::Granted));
+    let just_one = TestBroker::github_token_request_with_extras(
+        "Update one project",
+        Window::M15,
+        &[REPO],
+        "checks:write",
+    );
+    let pending = parsed(&create(&broker, &key, &just_one).await);
+    assert_eq!(status(&broker, &pending.id).await, RequestStatus::Pending);
+}

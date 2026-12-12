@@ -8,7 +8,17 @@ response data of any standing GET. Device mode skips the disk token cache,
 but a leaked GitHub token remains usable for up to one hour. See the
 [deployment checks](trusted-devices.md#before-enabling).
 
-**Date: 2026-12-11.** Reviewed for release 0.20.0. This release adds automatic
+**Date: 2026-12-11.** Reviewed for the unreleased automatic approval changes.
+
+**2026-12-11, remembered permissions.** Risks 1, 2 and 9 now extend to
+shells, API calls, signing and sensitive GitHub permissions. A compromised
+agent key or enrolled device can obtain fresh grants with new daily budgets, even after the
+owner revokes a single grant. The passkey review binds an exact scope and
+shows the duration and optional end date. Remove the rule to stop reissue.
+A changed goal alone does not prompt again. Review restored rules before
+agents reconnect.
+
+**Release 0.20.0.** This release adds automatic
 GitHub approvals and request History, corrects local revocation handling,
 and updates the dependencies described below.
 

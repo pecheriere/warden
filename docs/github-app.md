@@ -74,26 +74,41 @@ the permissions GitHub granted, expiry) and each refusal, never the token. See [
 
 ## Automatic approvals
 
-Open **Automatic approvals** in the owner’s approval UI. Choose a key-signed
-agent or [trusted device](trusted-devices.md) and one or more named repositories, review the effective GitHub
-permissions, then enable the rules with a passkey. On an eligible pending
-request, **Approve and set up automatic approval** reviews both decisions
-together. Fresh installations and upgrades start with no rules.
+Choose **Always approve…** on a pending request to review the permission
+and approve it with your passkey. **Approve once** leaves no new rule.
+A rule works for the same agent key or [enrolled device](trusted-devices.md) and the same access even if
+the goal, session or link changes. Anyone controlling that key or device can repeatedly
+request the access. Use **Approve once** when the reason matters each time.
 
-Each rule matches one agent key or enrolled device identity, repository name and ID, App installation,
-and exact permission set. It supports routine contents, pull request and
-issue permissions, metadata read, and selected CI permissions (`checks:read`
-and `actions:read`). All extras must still be allowed in the GitHub App policy.
-Each automatic request names one repository. Releases and permissions such
-as `actions:write` and `workflows:write` require individual approval.
+| Request | What must match |
+|---|---|
+| SSH | Target, account and destination policy, including relay or certificate mode. Each new grant uses its own SSH key. |
+| API | Secret name, methods, path prefix and destination policy. |
+| Commit signing | The signing key. The agent can sign arbitrary commits under a grant. |
+| GitHub | The complete repository selection, names and IDs, App installation and exact permissions. Policy still limits extras, including sensitive permissions. |
+| Release | Repository, tag, commit, release policy and facts, including the remaining steps. A different version or commit requires a separate approval. |
 
-A rule can remain enabled until paused or have an end date. Each fresh grant
-is limited by the request, the rule’s maximum grant duration (15 minutes by
-default, up to one hour), and the remaining time on the rule. An equivalent
-live grant can be reused without extending it. An agent can revoke and ask
-again while the rule is enabled. **Pause rule and revoke** ends the rule’s
-live grants and routes future requests to the phone. A token already issued
-can still last up to an hour from minting.
+Bearer agents require a one-time approval. For trusted devices, every
+process shares the device identity. Operator-approved GETs remain separate
+from passkey rules and keep their exact URL and request restrictions.
+
+**Access** shows active grants and saved rules, including rules with no
+current grant. **Manage automatic approvals** also lets you add GitHub
+rules ahead of time, one per selected repository. Saving a multi-repository
+request instead remembers that exact group together.
+
+A rule can stay on until paused or removed, or have an end date. Each
+fresh automatic grant is limited by the request, the rule's cap (15 minutes
+by default, up to one hour) and the rule's remaining time. Reusing a live
+GitHub, commit signing or release grant does not extend it. The first grant uses the duration shown for
+the current request.
+
+**Revoke grant** leaves the rule enabled. An agent that revokes its own
+grant can ask again immediately. **Remove rule** revokes its active grants
+and stops future automatic approvals. **Pause rule and revoke** keeps the
+rule for later review. An issued GitHub token can last up to an hour from
+minting. Issued SSH certificates remain valid until expiry and direct
+sessions can stay open. Revocation closes SSH relay sessions.
 
 **History** shows the goal and access requested, the approved duration,
 which rule version approved it, and whether the grant expired or was revoked.

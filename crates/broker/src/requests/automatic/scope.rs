@@ -1,0 +1,358 @@
+//! Stable rule identities. The SQL index selects a candidate, never authorizes
+//! it. Issuance compares the approved destination to a fresh policy snapshot.
+
+use serde::{Deserialize, Serialize};
+use warden_broker_proto::github_permissions::PermissionSet;
+use warden_broker_proto::github_token::GrantRepository;
+use warden_broker_proto::release::RepoName;
+use warden_broker_proto::{Access, AgentName, ApiGrant, CommitSigningGrant, Window};
+
+use super::{Rule, RuleScope, extras_slot, refused};
+use crate::policy::SshMode;
+use crate::requests::{Destination, ReleaseFacts, RequestError, Requests, sha256_hex};
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RuleTarget {
+    Github(GithubScope),
+    Exact(ExactScope),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GithubScope {
+    pub repositories: Vec<GrantRepository>,
+    pub app_digest: String,
+    pub permissions: PermissionSet,
+    pub extras: Option<PermissionSet>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExactScope {
+    pub access: Access,
+    pub destination_digest: String,
+    pub details: ExactDetails,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum ExactDetails {
+    Ssh {
+        relay: bool,
+        host: String,
+        port: u16,
+    },
+    Api(ApiGrant),
+    CommitSigning(CommitSigningGrant),
+    Release {
+        facts_digest: String,
+        manifest: Option<String>,
+        publish: bool,
+        tag_in_place: bool,
+    },
+}
+
+impl ExactScope {
+    pub(super) fn new(
+        access: &Access,
+        destination: &Destination,
+        release: Option<&ReleaseFacts>,
+    ) -> Result<Self, RequestError> {
+        let details = match (access, destination, release) {
+            (Access::Ssh { target, user, .. }, Destination::Ssh(policy), None)
+                if target == &policy.name && policy.users.contains(user) =>
+            {
+                ExactDetails::Ssh {
+                    relay: policy.mode == SshMode::Relay,
+                    host: policy.host.clone(),
+                    port: policy.port,
+                }
+            }
+            (
+                Access::Api {
+                    secret,
+                    methods,
+                    path_prefix,
+                },
+                Destination::Api(policy),
+                None,
+            ) if secret == &policy.name => {
+                let scope = policy
+                    .scope(methods.as_deref(), path_prefix.as_deref())
+                    .map_err(RequestError::Rejected)?;
+                ExactDetails::Api(policy.grant_for(&scope))
+            }
+            (Access::CommitSigning {}, Destination::CommitSigning(policy), None) => {
+                ExactDetails::CommitSigning(policy.grant())
+            }
+            (Access::Release { repository, .. }, Destination::Release(policy), Some(facts))
+                if repository.matches(&policy.repository) && facts.on_default_branch =>
+            {
+                ExactDetails::Release {
+                    facts_digest: sha256_hex(&serde_json::to_string(facts)?),
+                    manifest: policy.manifest.clone(),
+                    publish: policy.publish,
+                    tag_in_place: facts.tag_in_place,
+                }
+            }
+            _ => {
+                return Err(refused(
+                    "the requested access no longer matches its destination",
+                ));
+            }
+        };
+        Ok(Self {
+            access: normalized(access),
+            destination_digest: destination.digest(),
+            details,
+        })
+    }
+}
+
+// The ephemeral SSH public key belongs to one grant, never the standing
+// approval. API methods form a set. Keep absent values distinct from explicit
+// constraints even if the policy currently resolves them to the same scope.
+fn normalized(access: &Access) -> Access {
+    let mut answer = access.clone();
+    match &mut answer {
+        Access::Ssh { public_key, .. } => public_key.clear(),
+        Access::Api {
+            methods: Some(methods),
+            ..
+        } => {
+            methods.sort_unstable();
+            methods.dedup();
+        }
+        _ => {}
+    }
+    answer
+}
+
+// Keep the existing unique (agent, repository, extras) index. A single
+// repository still matches its original spelling under NOCASE. A colon cannot
+// occur in a repository name, so other scopes have a disjoint namespace.
+fn github_slot<'a>(
+    names: impl Iterator<Item = &'a RepoName>,
+    extras: Option<&PermissionSet>,
+) -> (String, String) {
+    let mut names = names
+        .map(|name| name.as_str().to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    let key = match names.as_slice() {
+        [one] => one.clone(),
+        _ => format!("github:{}", names.join(":")),
+    };
+    (key, extras_slot(extras))
+}
+
+fn slot(access: &Access) -> Result<(String, String), RequestError> {
+    if let Access::GithubToken(token) = access {
+        return Ok(github_slot(
+            token.repositories.iter(),
+            token.extra_permissions.as_ref(),
+        ));
+    }
+    let digest = sha256_hex(&serde_json::to_string(&normalized(access))?);
+    Ok((format!("access:{digest}"), extras_slot(None)))
+}
+
+impl RuleTarget {
+    pub(super) fn slot(&self) -> Result<(String, String), RequestError> {
+        match self {
+            Self::Github(github) => Ok(github_slot(
+                github.repositories.iter().map(|repo| &repo.name),
+                github.extras.as_ref(),
+            )),
+            Self::Exact(exact) => slot(&exact.access),
+        }
+    }
+}
+
+impl Requests {
+    pub(super) async fn matching_rule(
+        &self,
+        agent: &AgentName,
+        access: &Access,
+    ) -> Result<Option<Rule>, RequestError> {
+        let index = slot(access)?;
+        let row = sqlx::query(
+            "SELECT * FROM current_automatic_rules
+             WHERE agent = ? AND repository = ? AND extras = ? AND state = 'enabled'",
+        )
+        .bind(agent.as_str())
+        .bind(&index.0)
+        .bind(&index.1)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let rule = Rule::from_row(&row)?;
+        if &rule.scope.agent != agent
+            || rule.scope.target.slot()? != index
+            || rule.scope.cap > Window::H1
+        {
+            return Err(RequestError::Corrupt(
+                "automatic rule does not match its index or limits".to_owned(),
+            ));
+        }
+        Ok(Some(rule))
+    }
+}
+
+// Older immutable versions stored their single GitHub repository directly
+// alongside the limits. Never rewrite these records or their audit events.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyScope {
+    agent: AgentName,
+    key_fingerprint: String,
+    repository: GrantRepository,
+    app_digest: String,
+    permissions: PermissionSet,
+    extras: Option<PermissionSet>,
+    cap: Window,
+    expires_at: Option<i64>,
+}
+
+impl RuleScope {
+    pub(super) fn decode(stored: &str) -> Result<Self, RequestError> {
+        if let Ok(scope) = serde_json::from_str(stored) {
+            return Ok(scope);
+        }
+        let old: LegacyScope = serde_json::from_str(stored)?;
+        Ok(Self {
+            agent: old.agent,
+            key_fingerprint: old.key_fingerprint,
+            target: RuleTarget::Github(GithubScope {
+                repositories: vec![old.repository],
+                app_digest: old.app_digest,
+                permissions: old.permissions,
+                extras: old.extras,
+            }),
+            cap: old.cap,
+            expires_at: old.expires_at,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::requests::ReleasePolicy;
+
+    #[test]
+    fn older_versions_retain_the_same_single_repository_and_permissions() {
+        let expected = crate::requests::automatic::page_fixture().0.scope;
+        let RuleTarget::Github(github) = &expected.target else {
+            panic!("expected the GitHub fixture");
+        };
+        let old = serde_json::json!({
+            "agent": expected.agent, "key_fingerprint": expected.key_fingerprint,
+            "repository": github.repositories[0], "app_digest": github.app_digest,
+            "permissions": github.permissions, "extras": github.extras,
+            "cap": expected.cap, "expires_at": expected.expires_at,
+        });
+        assert_eq!(RuleScope::decode(&old.to_string()).unwrap(), expected);
+        let mut ambiguous = old;
+        ambiguous["target"] = serde_json::to_value(&expected.target).unwrap();
+        assert!(RuleScope::decode(&ambiguous.to_string()).is_err());
+        assert_eq!(
+            RuleScope::decode(&serde_json::to_string(&expected).unwrap()).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn ssh_index_ignores_only_the_ephemeral_key() {
+        let ssh = |target: &str, user: &str, key: &str| {
+            slot(&Access::Ssh {
+                target: target.parse().unwrap(),
+                user: user.parse().unwrap(),
+                public_key: key.into(),
+            })
+            .unwrap()
+        };
+        let approved = ssh("web", "deploy", "first");
+        assert_eq!(approved, ssh("web", "deploy", "second"));
+        assert_ne!(approved, ssh("web", "admin", "first"));
+        assert_ne!(approved, ssh("app", "deploy", "first"));
+    }
+
+    #[test]
+    fn api_index_keeps_method_set_prefix_and_secret_name() {
+        let api = |name: &str, methods: &[&str], prefix: &str| {
+            slot(&Access::Api {
+                secret: name.parse().unwrap(),
+                methods: Some(methods.iter().map(|s| (*s).to_owned()).collect()),
+                path_prefix: Some(prefix.into()),
+            })
+            .unwrap()
+        };
+        let approved = api("home", &["GET", "POST"], "/v1");
+        assert_eq!(approved, api("home", &["POST", "GET"], "/v1"));
+        assert_ne!(approved, api("home", &["POST", "GET", "PUT"], "/v1"));
+        assert_ne!(approved, api("home", &["POST", "GET"], "/"));
+        assert_ne!(approved, api("work", &["POST", "GET"], "/v1"));
+    }
+
+    #[test]
+    fn release_binds_repository_tag_commit_policy_and_reviewed_facts() {
+        let repository: RepoName = "example-owner/example-repo".parse().unwrap();
+        let release = |tag: &str, digit: &str| Access::Release {
+            repository: repository.clone(),
+            tag: tag.parse().unwrap(),
+            commit: digit.repeat(40).parse().unwrap(),
+        };
+        let access = release("v1.2.3", "1");
+        assert_ne!(
+            slot(&access).unwrap(),
+            slot(&release("v1.2.4", "1")).unwrap()
+        );
+        assert_ne!(
+            slot(&access).unwrap(),
+            slot(&release("v1.2.3", "2")).unwrap()
+        );
+        let policy = ReleasePolicy {
+            repository,
+            key_fingerprint: "SHA256:example".into(),
+            manifest: Some("SHA256SUMS".into()),
+            publish: true,
+            key_digest: "a".repeat(64),
+            app_digest: "b".repeat(64),
+        };
+        let dest = Destination::Release(policy.clone());
+        let mut facts = ReleaseFacts {
+            commit_title: "Release v1.2.3".into(),
+            commit_date: "2026-01-01T00:00:00Z".into(),
+            on_default_branch: true,
+            changelog: None,
+            changelog_cut: false,
+            tag_in_place: false,
+            previous_tag: None,
+        };
+        let approved = ExactScope::new(&access, &dest, Some(&facts)).unwrap();
+        let changed = Destination::Release(ReleasePolicy {
+            publish: false,
+            ..policy
+        });
+        assert_ne!(
+            approved,
+            ExactScope::new(&access, &changed, Some(&facts)).unwrap()
+        );
+        facts.tag_in_place = true;
+        assert_ne!(
+            approved,
+            ExactScope::new(&access, &dest, Some(&facts)).unwrap()
+        );
+        facts.tag_in_place = false;
+        facts.changelog = Some("Updated".into());
+        assert_ne!(
+            approved,
+            ExactScope::new(&access, &dest, Some(&facts)).unwrap()
+        );
+        facts.on_default_branch = false;
+        assert!(ExactScope::new(&access, &dest, Some(&facts)).is_err());
+        assert!(ExactScope::new(&access, &dest, None).is_err());
+    }
+}

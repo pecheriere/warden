@@ -1,0 +1,86 @@
+//! Exercise the owner's combined approval and rule ceremony through the real UI.
+
+use axum::http::StatusCode;
+use serde_json::json;
+use ssh_key::PrivateKey;
+use warden_broker::testkit::{CapturingNotifier, TestBroker, TestResponse};
+use warden_broker_proto::{CreateRequest, CreatedResponse, Id};
+
+pub const AGENT: &str = "bot";
+
+pub async fn submit(
+    broker: &TestBroker,
+    key: &PrivateKey,
+    request: &CreateRequest,
+) -> TestResponse {
+    broker
+        .api_signed(
+            key,
+            AGENT,
+            "POST",
+            "/v1/requests",
+            &serde_json::to_vec(request).unwrap(),
+        )
+        .await
+}
+
+pub async fn create(
+    broker: &TestBroker,
+    key: &PrivateKey,
+    request: &CreateRequest,
+) -> CreatedResponse {
+    let response = submit(broker, key, request).await;
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+    serde_json::from_value(response.json()).unwrap()
+}
+
+pub async fn enable(broker: &TestBroker, key: &PrivateKey, request: &CreateRequest) -> (Id, Id) {
+    let mut authenticator = broker.enroll_soft_passkey().await;
+    let first = create(broker, key, request).await;
+    assert_eq!(first.automatic, None);
+    let token = CapturingNotifier::token(&broker.capture.next().await);
+    let page = broker.get(&format!("/approve/{token}")).await;
+    assert!(page.body.contains("Always approve…"));
+    let review = broker.get(&format!("/approve/{token}/automatic")).await;
+    assert_eq!(review.status, StatusCode::OK, "{}", review.body);
+    let digest = review
+        .body
+        .split_once("data-digest=\"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    let input = json!({
+        "approval":{"token":token,"window":request.window},
+        "rule":{"agent":AGENT,"repositories":[],"cap":"15m","extras":null,"expires_at":null,"replace":null}
+    });
+    let begun = broker
+        .post_json("/automatic/begin", &json!({"input":input,"digest":digest}))
+        .await;
+    let (ceremony, credential) = TestBroker::sign(&mut authenticator, &begun);
+    let finished = broker
+        .post_json(
+            "/automatic/finish",
+            &json!({"input":input,"ceremony":ceremony,"credential":credential}),
+        )
+        .await;
+    assert_eq!(finished.status, StatusCode::OK, "{}", finished.body);
+    let rule =
+        serde_json::from_value(broker.audit_events("automatic_rule_enabled")[0]["rule_id"].clone())
+            .unwrap();
+    (first.id, rule)
+}
+
+pub async fn revoke(broker: &TestBroker, key: &PrivateKey, grant: &Id) {
+    let response = broker
+        .api_signed(
+            key,
+            AGENT,
+            "POST",
+            &format!("/v1/grants/{grant}/revoke"),
+            &[],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::NO_CONTENT, "{}", response.body);
+}

@@ -41,10 +41,12 @@ const SIGNING_FAILED: &str = "signing the manifest failed";
 pub(in crate::api) async fn manifest(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
+    identity: Option<axum::Extension<crate::identity::RuleIdentity>>,
     body: Result<ApiJson<SignManifestRequest>, Failure>,
 ) -> Result<Json<ManifestResponse>, Failure> {
     let body = body.map(|ApiJson(request)| request);
-    tokio::spawn(audited(state, agent, body))
+    let key = identity.map(|axum::Extension(id)| id.0);
+    tokio::spawn(audited(state, agent, key, body))
         .await
         .map_err(|_| Failure::Request(RequestError::Internal("release step task failed")))?
         .map(Json)
@@ -53,10 +55,11 @@ pub(in crate::api) async fn manifest(
 async fn audited(
     state: AppState,
     agent: AgentName,
+    key: Option<String>,
     body: Result<SignManifestRequest, Failure>,
 ) -> Result<ManifestResponse, Failure> {
     let mut grant_id = None;
-    let result = sign(&state, &agent, body, &mut grant_id).await;
+    let result = sign(&state, &agent, key.as_deref(), body, &mut grant_id).await;
     if let Err(failure) = &result {
         record_refusal(&state, &agent, ReleaseStep::Manifest, grant_id, failure).await;
     }
@@ -66,6 +69,7 @@ async fn audited(
 async fn sign(
     state: &AppState,
     agent: &AgentName,
+    authenticated_key: Option<&str>,
     body: Result<SignManifestRequest, Failure>,
     seen: &mut Option<Id>,
 ) -> Result<ManifestResponse, Failure> {
@@ -80,7 +84,8 @@ async fn sign(
         ),
         Err(failure) => (Err(failure), None),
     };
-    let (target, Ready { release, key, app }) = prepare(state, agent, target, step, seen).await?;
+    let (target, Ready { release, key, app }) =
+        prepare(state, agent, authenticated_key, target, step, seen).await?;
     let grant = release.grant();
     // `prepare` returned, so the body parsed.
     let request = request.ok_or_else(|| refused(StatusCode::BAD_REQUEST, BAD_BODY))?;

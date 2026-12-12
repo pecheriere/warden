@@ -16,7 +16,7 @@ warden protects against an agent that holds standing credentials, against
 an agent that approves its own access, and against secrets leaking to the
 agent or to notification services. Grants are bounded in time and scope and
 are audited. The owner's phone passkey authorizes individual approvals and
-every version of a GitHub approval rule. Separately, the broker operator
+every version of an automatic approval rule. Separately, the broker operator
 can allow an exact device GET at enrolment. This is standing access.
 
 warden does **not** protect against:
@@ -328,8 +328,8 @@ change.
   | Relay sessions refused after login, per grant | 30 entries a minute, plus 1 `relay_sessions_refused_held` summary a minute | about 13 MB (44640 × 290 bytes) | about 13 MB (44640 × 300 bytes) |
   | Relay logins refused, overall | 5 entries a minute per address (per /64 network for IPv6) and 10 overall, plus 1 `relay_logins_refused_held` summary a minute (its `peers` field at most 1025) | about 5 MB (15840 × 317 bytes) | about 5 MB (15840 × 330 bytes) |
 
-  Each API grant and each relay grant takes a phone approval, so the
-  per-grant figures multiply only by the grants the owner approved, and the refused-call
+  API and relay rules can issue repeated grants, so the
+  per-grant figures multiply by all grants issued, and the refused-call
   figure by the agents. An IPv4 address that arrives mapped into IPv6 counts as the IPv4
   address. What the relay holds is kept in memory (at most 1024 addresses) and written once
   its minute is over and at a clean shutdown, so a crash can lose up to about the last
@@ -483,7 +483,7 @@ These were recorded during implementation and are accepted for this release.
   the agent's `ssh-agent` socket can ask it to sign, for as long as it runs
   there. That is the same position as a prompt-injected agent, and the
   defences are owner approval on the phone, short scoped grants, and limiting
-  any automatic approvals to routine GitHub access. Revoking the agent
+  automatic approvals to narrowly scoped access. Revoking the agent
   ends all use of its key, hardware-backed or not. Hardware-backed keys are
   recommended because they leave the attacker only that access while they
   are on the machine, with nothing to take away; a plain key file can be
@@ -674,7 +674,7 @@ These were recorded during implementation and are accepted for this release.
 - **Certificate logins are not audited.** They go straight to the target. warden
   records the approval and the certificate, and the target's `sshd` logs the login
   with the certificate's key id. Ship those logs if you need that trail. The
-  Active grants page shows when the certificate was issued and when it expires,
+  Access page shows when the certificate was issued and when it expires,
   never whether it was used.
 - **Connect and notifiers can be configured over plain HTTP.** warden accepts
   `http` for `WARDEN_OP_CONNECT_URL` and the notifier URLs when the URL shows a
@@ -977,8 +977,8 @@ What holds:
   the minute that held it is over, and at a clean shutdown. Counts are kept in memory, so a
   crash can lose up to about the last minute and a quarter of them. A body over the route's
   2 MiB limit is refused before the caller is known, and is not recorded, as on every route.
-- **An agent cannot approve it, and nothing renews by itself.** A grant takes the passkey,
-  and so does renewing it. warden notifies the owner a few days before a grant ends, and the
+- **An agent cannot approve it, and nothing renews by itself.** The owner authorizes a grant or an exact rule with a passkey.
+  The agent can request another grant under an enabled rule. warden notifies the owner a few days before a grant ends, and the
   notification names only the agent.
 - **The key is handled like the CA key**: `ssh-ed25519` only, read for each use, in types
   that wipe it and print nothing, with the same residual copies in HTTP client buffers
@@ -1215,10 +1215,10 @@ What holds:
   refusals a minute per agent they are counted in `github_token_refusals_held`, through the
   limiter commit signing uses, so refused calls cannot fill the log. A body over the route's
   16 KiB limit is refused before the caller is known, and is not recorded, as on every route.
-- **An agent cannot approve it, and nothing renews by itself.** A grant takes the passkey,
-  and so does renewing it. An agent may hold several grants, but two with the same extra permissions never cover the same
+- **An agent cannot approve it, and nothing renews by itself.** The owner authorizes a grant or an exact rule with a passkey.
+  The agent can request another grant under an enabled rule. An agent may hold several grants, but two with the same extra permissions never cover the same
   repository: approving one ends the agent's overlapping ones with the same extras. As for commit signing, warden notifies the owner a few days before a grant
-  ends, naming only the agent, and **Renew** on Active grants opens a request that still needs
+  ends, naming only the agent, and **Renew** on Access opens a request that still needs
   the passkey; the grant works until that approval. If the owner lets it end, the agent's
   next call asks the owner again, so the request comes while the agent is working, and the
   owner approves it as a new grant.
@@ -1234,19 +1234,32 @@ What holds:
 **If GitHub is unavailable**, minting fails with a 503 and the agent's `git` or `gh` call
 fails, saying so. Nothing falls back to another credential.
 
-### Automatic GitHub approvals
+### Automatic approvals
 
-An enabled rule authorizes repeated access for its bound agent key. The
+A rule can cover any kind of request. SSH rules bind the target, account
+and destination policy but allow a fresh ephemeral public key. API rules
+bind the requested methods and path and the effective destination. Commit
+signing rules can repeatedly authorize signing arbitrary commits. Release
+rules bind the exact repository, tag, commit, policy and release facts.
+No rule allows changing the release version or commit. Revocation cannot
+recall signed objects, issued SSH certificates or issued GitHub tokens.
+
+A grant cap bounds one grant. Reapplying can also refresh per-grant daily
+budgets. Request rate limits and rule end dates limit repeated issuance.
+A standing rule for shell access, signing or sensitive GitHub permissions
+can have lasting consequences even when each grant is short.
+
+An enabled rule authorizes repeated access for its bound agent key or enrolled device. The
 maximum grant duration limits each grant, and the rule's lifetime limits how
 long the agent can reapply. An attacker who can sign as that agent can keep
 asking for matching access until the rule expires, the owner pauses it, or the
 agent is revoked. A rule that stays enabled indefinitely is a durable
 authorization for its scope.
 
-The owner verifies the exact repositories, agent key, effective permissions
+The owner verifies the exact destination, agent key, effective permissions
 and window limits in a one-use passkey ceremony on the approval listener.
-The broker verifies the requesting key, App installation, repository name
-and ID, current policy and permission levels before applying the stored rule.
+The broker verifies the requesting key and destination policy. For GitHub
+it checks the App installation, repository names and IDs and permission levels.
 The agent's goal and session label supply context for History. Scope changes
 detected by the broker can stop a rule and require review.
 

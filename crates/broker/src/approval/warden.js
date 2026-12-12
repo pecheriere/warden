@@ -109,8 +109,11 @@
 
     const duration = document.getElementById('grant-window');
     const presets = approval.querySelectorAll('button[data-window]');
-    const controls = [approve, deny, duration, ...presets];
+    const setupRule = document.getElementById('set-up-rule');
+    const controls = [approve, deny, duration, setupRule, ...presets];
     const updatePresets = () => {
+      const value = document.getElementById('window-value');
+      if (value) value.textContent = duration.value.trim() || 'Choose duration';
       for (const preset of presets) {
         preset.setAttribute('aria-pressed', String(preset.dataset.window === duration.value.trim()));
       }
@@ -124,7 +127,7 @@
     duration?.addEventListener('input', updatePresets);
     let expired = false;
 
-    document.getElementById('set-up-rule')?.addEventListener('click', () => {
+    setupRule?.addEventListener('click', () => {
       const params = new URLSearchParams({ window: duration.value.trim() });
       window.location.assign(`${base}/automatic?${params}`);
     });
@@ -185,7 +188,15 @@
         show(notice, true);
       }
     }
+    const enable = document.getElementById('enable-rule');
+    const inputs = document.querySelectorAll('.rule-form input, .rule-form button');
     for (const form of document.querySelectorAll('.rule-form')) {
+      // The passkey signs the last server-rendered review. Never let an
+      // unsubmitted duration or end date appear to be part of that review.
+      if (enable) form.addEventListener('input', () => {
+        enable.disabled = true;
+        show('Review the new limits before saving.', false);
+      });
       const date = form.querySelector('#rule-end');
       const seconds = form.querySelector('[name="expires_at"]');
       if (date.dataset.end) {
@@ -198,9 +209,8 @@
         if (date.value) seconds.value = String(new Date(date.value).getTime() / 1000);
       });
     }
-    const enable = document.getElementById('enable-rule');
     enable?.addEventListener('click', async () => {
-      enable.disabled = true;
+      busy([enable, ...inputs], true);
       try {
         const input = JSON.parse(enable.dataset.input);
         const started = await post('/automatic/begin', { input, digest: enable.dataset.digest });
@@ -208,12 +218,21 @@
         const credential = await getAssertion(started.options);
         const result = await post('/automatic/finish', { input, credential, ceremony: started.ceremony });
         show(result.message, true);
-        window.location.assign('/automatic');
+        window.location.assign('/grants');
       } catch (error) {
         show(error.message, false);
-        enable.disabled = false;
+        busy([enable, ...inputs], false);
+        // The end date is inserted as seconds only when the form is submitted.
+        for (const seconds of document.querySelectorAll('.rule-form [name="expires_at"]')) seconds.disabled = true;
       }
     });
+    for (const button of document.querySelectorAll('button[data-remove-rule]')) {
+      button.addEventListener('click', () => {
+        const dialog = button.closest('.rule-card').querySelector('dialog');
+        dialog.showModal();
+        dialog.querySelector('form[method="dialog"] button').focus();
+      });
+    }
     for (const button of document.querySelectorAll('button[data-stop-rule]')) {
       button.addEventListener('click', async () => {
         button.disabled = true;
@@ -221,13 +240,15 @@
           const result = await post(button.dataset.stopRule, {});
           show(result.message, true);
           const card = button.closest('.rule-card');
-          if (button.closest('.grant')) {
+          if (window.location.pathname === '/grants') {
             sessionStorage.setItem('warden-rule-stop', result.message);
             window.location.reload();
           } else if (card && button.dataset.stopRule.endsWith('/delete')) card.remove();
-          else if (card) card.querySelector('.chip').textContent = 'Paused';
+          else if (card) window.location.reload();
         } catch (error) {
-          show(error.message, false);
+          const errorBox = button.closest('dialog')?.querySelector('.result');
+          if (errorBox) errorBox.textContent = error.message;
+          else show(error.message, false);
           button.disabled = false;
         }
       });
@@ -711,13 +732,15 @@
   };
 
   const setupLive = () => {
-    if (!document.querySelector('.live-area[data-grant]')) return;
+    if (!document.querySelector('main.access')) return;
     for (const node of document.querySelectorAll('main time[datetime]')) localTime(node);
 
     const shown = new Map();
     let stop = () => {};
 
     const apply = (data) => {
+      // Keep the removal prompt in place until the owner has decided.
+      if (document.querySelector('.rule-confirm[open], button[data-stop-rule]:disabled')) return;
       const byGrant = new Map((data.grants || []).map((live) => [live.grant_id, live]));
       const ended = [];
       for (const area of document.querySelectorAll('.live-area[data-grant]')) {
@@ -738,9 +761,9 @@
         renderLive(area, live);
       }
       removeCards(ended);
-      // The last card went: reload for the server's empty state, which
-      // has no live area and so no polling.
-      if (!document.querySelector('.live-area[data-grant]')) {
+      // Keep polling when only saved rules remain. A matching request
+      // can start a grant without the owner leaving this page.
+      if (ended.length && !document.querySelector('.live-area[data-grant]')) {
         stop();
         window.location.reload();
         return;

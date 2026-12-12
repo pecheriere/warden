@@ -38,12 +38,18 @@ const KEY_CHANGED: &str = "the commit signing key changed; request a new grant";
 pub(super) async fn public_key(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
+    identity: Option<axum::Extension<crate::identity::RuleIdentity>>,
 ) -> Result<Json<CommitSigningKeyView>, Failure> {
-    if state
+    let active = state
         .requests
         .active_commit_signing(&agent)
         .await?
-        .is_none()
+        .ok_or_else(|| refused(StatusCode::FORBIDDEN, NO_ACTIVE_GRANT))?;
+    let key = identity.as_ref().map(|axum::Extension(id)| id.0.as_str());
+    if !state
+        .requests
+        .automatic_grant_key_matches(&active.grant_id, &agent, key)
+        .await?
     {
         return Err(refused(StatusCode::FORBIDDEN, NO_ACTIVE_GRANT));
     }
@@ -60,10 +66,12 @@ pub(super) async fn public_key(
 pub(super) async fn sign(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
+    identity: Option<axum::Extension<crate::identity::RuleIdentity>>,
     body: Result<ApiJson<SignCommitRequest>, Failure>,
 ) -> Result<Json<SignCommitResponse>, Failure> {
     let body = body.map(|ApiJson(body)| body);
-    tokio::spawn(audited(state, agent, body))
+    let key = identity.map(|axum::Extension(id)| id.0);
+    tokio::spawn(audited(state, agent, key, body))
         .await
         .map_err(|_| Failure::Request(RequestError::Internal("signing task failed")))?
         .map(Json)
@@ -79,10 +87,11 @@ struct Seen {
 async fn audited(
     state: AppState,
     agent: AgentName,
+    key: Option<String>,
     body: Result<SignCommitRequest, Failure>,
 ) -> Result<SignCommitResponse, Failure> {
     let mut seen = Seen::default();
-    let result = attempt(&state, &agent, body, &mut seen).await;
+    let result = attempt(&state, &agent, key.as_deref(), body, &mut seen).await;
     if let Err(failure) = &result {
         let reason = failure.outcome();
         tracing::info!(agent = %agent, reason = %reason, "commit signing refused");
@@ -101,6 +110,7 @@ fn refused(status: StatusCode, message: impl Into<String>) -> Failure {
 async fn attempt(
     state: &AppState,
     agent: &AgentName,
+    authenticated_key: Option<&str>,
     body: Result<SignCommitRequest, Failure>,
     seen: &mut Seen,
 ) -> Result<SignCommitResponse, Failure> {
@@ -132,6 +142,13 @@ async fn attempt(
     })?;
     let ActiveCommitSigning { grant_id, grant } =
         grant.ok_or_else(|| refused(StatusCode::FORBIDDEN, NO_ACTIVE_GRANT))?;
+    if !state
+        .requests
+        .automatic_grant_key_matches(&grant_id, agent, authenticated_key)
+        .await?
+    {
+        return Err(refused(StatusCode::FORBIDDEN, NO_ACTIVE_GRANT));
+    }
     if !state.requests.take_signature(&grant_id).await? {
         state
             .requests

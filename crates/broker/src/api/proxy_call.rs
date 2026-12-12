@@ -31,11 +31,23 @@ const MAX_AUDIT_URL: usize = 512;
 pub(super) async fn proxy_call(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
+    identity: Option<axum::Extension<crate::identity::RuleIdentity>>,
     Path(id): Path<String>,
     ApiJson(req): ApiJson<ProxyRequest>,
 ) -> Result<Json<ProxyResponse>, Failure> {
     let id = parse_id(&id)?;
     let grant = usable_api_grant(&state, &agent, &id).await?;
+    let key = identity.as_ref().map(|axum::Extension(id)| id.0.as_str());
+    if !state
+        .requests
+        .automatic_grant_key_matches(&id, &agent, key)
+        .await?
+    {
+        return Err(Failure::Client(
+            StatusCode::FORBIDDEN,
+            "grant identity changed".to_owned(),
+        ));
+    }
     tokio::spawn(audited_call(state, agent, id, grant, req))
         .await
         .map_err(|_| Failure::Request(RequestError::Internal("proxy call task failed")))?
