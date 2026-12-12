@@ -100,7 +100,55 @@ impl FromRequestParts<AppState> for Owner {
     }
 }
 
+/// Identity bound to review and token minting. Bearers have none.
+#[derive(Clone)]
+pub(crate) struct RuleIdentity(pub(crate) String);
+
+#[derive(serde::Deserialize)]
+struct Capabilities {
+    #[serde(rename = "github.com/pecheriere/warden/device")]
+    devices: [Device; 1],
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Device {
+    agent: AgentName,
+}
+
+// Require an explicit non-simple Authorization header. Merely following a
+// link in a browser on an enrolled device must never exercise its authority.
+async fn device(
+    parts: &mut Parts,
+    state: &AppState,
+    expected: &str,
+) -> Result<AuthedAgent, AuthRejection> {
+    let mut values = parts.headers.get_all("tailscale-app-capabilities").iter();
+    let raw = values
+        .next()
+        .filter(|_| values.next().is_none())
+        .ok_or(AuthRejection::Unauthorized)?;
+    let Capabilities {
+        devices: [Device { agent }],
+    } = serde_json::from_slice(raw.as_bytes()).map_err(|_| AuthRejection::Unauthorized)?;
+    if agent.as_str() != expected {
+        return Err(AuthRejection::Unauthorized);
+    }
+    let identity: String = sqlx::query_scalar(
+        "SELECT key_fingerprint FROM agent_identities
+         WHERE name = ? AND auth_kind = 'device' AND revoked_at IS NULL",
+    )
+    .bind(expected)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| AuthRejection::Internal)?
+    .ok_or(AuthRejection::Unauthorized)?;
+    parts.extensions.insert(RuleIdentity(identity));
+    Ok(AuthedAgent(agent))
+}
+
 /// Extractor: an authenticated agent, either
+/// - a device enrolled on this broker and authorized through Serve,
 ///
 /// - one whose signed request [`signed::verify`] checked (it left a
 ///   [`SignedAgent`]). Such agents need no owner login: they may run on
@@ -123,10 +171,28 @@ impl FromRequestParts<AppState> for AuthedAgent {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         if let Some(signed) = parts.extensions.get::<SignedAgent>() {
-            return Ok(Self(signed.agent().clone()));
+            let name = signed.agent().clone();
+            let identity = RuleIdentity(signed.key_fingerprint().to_owned());
+            parts.extensions.insert(identity);
+            return Ok(Self(name));
         }
         if signed::has_signing_headers(&parts.headers) {
             return Err(AuthRejection::Unauthorized);
+        }
+        let mut auth = parts
+            .headers
+            .get_all(axum::http::header::AUTHORIZATION)
+            .iter();
+        let first = auth.next();
+        if auth.next().is_some() {
+            return Err(AuthRejection::Unauthorized);
+        }
+        if let Some(name) = first
+            .and_then(|value| value.to_str().ok())
+            .and_then(|v| v.strip_prefix("WardenDevice "))
+        {
+            let name = name.to_owned();
+            return device(parts, state, &name).await;
         }
         Owner::from_request_parts(parts, state).await?;
         let key = parts

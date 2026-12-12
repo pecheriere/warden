@@ -106,7 +106,9 @@ font-weight:700;font-size:15px;font-family:inherit;cursor:pointer}
 .renew{height:44px;padding:0 16px;border-radius:12px;border:2px solid var(--line);background:transparent;color:var(--ink);
   font:inherit;font-weight:700;cursor:pointer}
 .renew:disabled{opacity:.55;cursor:default}
-@media (max-width:560px){.grant:has(.renew){grid-template-columns:1fr}.grant:has(.renew) .grant-actions{justify-content:flex-start}}
+@media (max-width:560px){.grant:has(.renew),.grant.automatic-grant{grid-template-columns:1fr}
+.grant:has(.renew) .grant-actions,.automatic-grant .grant-actions{justify-content:flex-start}}
+.automatic-grant .grant-actions .revoke{height:auto;min-height:44px;padding:8px 14px;line-height:1.25}
 .lead{margin:0;color:var(--muted)}
 /* Live activity of a grant. The dot's edge keeps it at 3:1 on a light card, where the sunflower alone is not. */
 .live-area{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;min-width:0;padding-top:12px;border-top:1px solid var(--line)}
@@ -157,7 +159,22 @@ background:var(--ground);color:var(--ink);font:inherit;font-size:17px}
 /* History: a card per request on a phone, a table from 720 px. */
 .history{width:100%;border-spacing:0}
 .history code{word-break:normal}
-.history .nowrap,.history .chip{white-space:nowrap}
+.history .nowrap{white-space:nowrap}
+.history-filter,.rule-form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-block:16px}
+.rule-form{display:grid;align-items:start;max-width:34rem}
+.history-filter label,.rule-form label{display:block;margin-bottom:4px}
+.history-filter input,.history-filter select,.rule-form input:not([type=hidden]),.rule-form select{
+  box-sizing:border-box;max-width:100%;min-height:44px;padding:8px 12px;color:var(--ink);
+  background:var(--surface);border:1px solid var(--line);border-radius:12px;font:inherit}
+.history-filter .btn,#set-up-rule{height:auto;min-height:44px;padding:8px 14px;text-align:center}
+.history-controls > summary,.rule-config > summary{cursor:pointer;font-weight:700;line-height:44px}
+.history a,.rule-review a{color:var(--primary)}
+.rule-config{display:block}
+.rule-card :is(p,h2),.rule-review :is(p,h2){margin:0}
+.rule-card .btns{display:flex;flex-wrap:wrap}
+.rule-card .btn{height:auto;min-height:44px;padding:8px 14px}
+.rule-review code,.rule-card code{overflow-wrap:anywhere}
+:is(.rule-card,.rule-review) .permissions{display:flex;flex-wrap:wrap;gap:3px 12px}
 @media (max-width:719px){.history,.history tbody{display:flex;flex-direction:column;gap:14px}
 .history thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .history tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;padding:16px;

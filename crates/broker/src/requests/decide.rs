@@ -9,6 +9,7 @@ use warden_broker_proto::{
     Access, AgentName, CreateRequest, GrantAccess, GrantView, Id, RequestStatus, Window,
 };
 
+use super::automatic::{PreparedRules, RulePlan};
 use super::bus::next_change;
 use super::revocation::commit_with_entries;
 use super::transition::detached;
@@ -63,9 +64,15 @@ impl Requests {
 
     async fn status_row(&self, agent: &AgentName, id: &Id) -> Result<SqliteRow, RequestError> {
         sqlx::query(
-            "SELECT r.status, r.error, r.expires_at, g.view FROM requests r \
-             LEFT JOIN grants g ON g.request_id = r.id WHERE r.id = ? AND r.agent = ?",
+            "SELECT CASE WHEN d.reused AND g.revoked_at IS NOT NULL THEN 'revoked' \
+                          WHEN d.reused AND g.not_after <= ?1 THEN 'expired' \
+                          ELSE r.status END AS status, r.error, r.expires_at, g.view \
+             FROM requests r LEFT JOIN automatic_decisions d ON d.request_id = r.id \
+             LEFT JOIN grants g ON g.agent = r.agent AND \
+                 (g.id = d.grant_id OR (d.grant_id IS NULL AND g.request_id = r.id)) \
+             WHERE r.id = ?2 AND r.agent = ?3",
         )
+        .bind(self.clock.now())
         .bind(id.as_str())
         .bind(agent.as_str())
         .fetch_optional(&self.pool)
@@ -244,12 +251,32 @@ impl Requests {
         passkey_id: &str,
         replaces: &[Id],
     ) -> Result<(), RequestError> {
+        self.mark_approved_with_rules(token, window, grant, passkey_id, replaces, None)
+            .await
+    }
+
+    pub(crate) async fn mark_approved_with_rules(
+        &self,
+        token: &str,
+        window: Window,
+        grant: GrantView,
+        passkey_id: &str,
+        replaces: &[Id],
+        rules: Option<RulePlan>,
+    ) -> Result<(), RequestError> {
         let this = self.clone();
         let (token, passkey_id) = (token.to_owned(), passkey_id.to_owned());
         let replaces = replaces.to_vec();
         detached(async move {
-            this.mark_approved_now(&token, window, grant, &passkey_id, &replaces)
-                .await
+            this.mark_approved_now(
+                &token,
+                window,
+                grant,
+                &passkey_id,
+                &replaces,
+                rules.as_ref(),
+            )
+            .await
         })
         .await
     }
@@ -261,6 +288,7 @@ impl Requests {
         grant: GrantView,
         passkey_id: &str,
         replaces: &[Id],
+        rules: Option<&RulePlan>,
     ) -> Result<(), RequestError> {
         let hash = sha256_hex(token);
         let now = self.clock.now();
@@ -292,13 +320,19 @@ impl Requests {
         let agent: AgentName = parse(&row, "agent")?;
         let view = serde_json::to_string(&grant)?;
         let renews = renewal::replaced_kind(&grant.access);
-        let (events, github_replaced) = self
+        let (mut events, github_replaced) = self
             .approval_events(&id, &agent, &grant, renews, passkey_id, window_secs)
             .await?;
         // What the owner saw must be what ends: the digest bound `replaces`, and a
         // grant approved since then changes the answer.
         if !same_ids(&github_replaced, replaces) {
             return Err(RequestError::ReplacedChanged);
+        }
+        let prepared = rules
+            .map(|plan| PreparedRules::new(plan, passkey_id))
+            .transpose()?;
+        if let Some(prepared) = &prepared {
+            events.extend(prepared.events());
         }
         let transition = format!("approval of request {id}");
         record(&self.audit, events, &transition).await?;
@@ -338,6 +372,9 @@ impl Requests {
             let ended = self
                 .end_replaced(&mut tx, &agent, &grant, renews, &github_replaced)
                 .await?;
+            if let Some(prepared) = &prepared {
+                prepared.store(&mut tx, self.clock.now()).await?;
+            }
             tx.commit().await?;
             Ok(ended)
         }

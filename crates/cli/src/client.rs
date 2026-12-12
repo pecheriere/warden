@@ -35,6 +35,8 @@ pub const MAX_WAIT_SECS: u64 = 30;
 
 /// How the client authenticates its calls.
 pub enum Auth {
+    /// Public name only. Serve supplies the independent capability.
+    Device(warden_broker_proto::AgentName),
     /// `Authorization: Bearer <agent key>` (legacy).
     Bearer(Zeroizing<String>),
     /// Signed requests through an `ssh-agent`.
@@ -44,6 +46,7 @@ pub enum Auth {
 impl fmt::Debug for Auth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Device(name) => f.debug_tuple("Device").field(name).finish(),
             Self::Bearer(_) => f.write_str("Bearer(<redacted>)"),
             Self::Signed(signer) => f.debug_tuple("Signed").field(signer).finish(),
         }
@@ -145,6 +148,10 @@ impl Client {
     /// # Errors
     /// If the signer or the bearer key is not available, or see [`Self::new`].
     pub fn for_config(config: &Config) -> Result<Self> {
+        if config.device {
+            anyhow::ensure!(config.ssh_key.is_none(), "ambiguous device authentication");
+            return Self::new(&config.server, Auth::Device(config.agent.clone()));
+        }
         let auth = match config.signer()? {
             Some(signer) => Auth::Signed(Box::new(signer)),
             None => Auth::Bearer(config::agent_key(config)?),
@@ -169,6 +176,12 @@ impl Client {
     ) -> Result<Response, CallError> {
         let mut req = self.http.request(method.clone(), url.clone());
         match &self.auth {
+            Auth::Device(name) => {
+                req = req.header(
+                    reqwest::header::AUTHORIZATION,
+                    format!("WardenDevice {name}"),
+                );
+            }
             Auth::Bearer(key) => req = req.bearer_auth(key.as_str()),
             Auth::Signed(signer) => {
                 let headers = signer

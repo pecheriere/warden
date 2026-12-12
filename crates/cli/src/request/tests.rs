@@ -196,6 +196,7 @@ fn only_a_request_made_here_is_withdrawn() {
         id: Id::random(),
         fingerprint: "ab02-cd02-ef02".to_owned().try_into().unwrap(),
         created,
+        automatic: None,
     };
     for answered in [Answered::Same, Answered::WithoutContext, Answered::Other] {
         // The broker says which: its word stands, whatever the fingerprint.

@@ -40,6 +40,7 @@ const NOTICE_RETRY_SECS: i64 = 3600;
 const ENDING_SOON: &str = "\
     SELECT id, agent, not_after, view, json_extract(view, '$.access.kind') AS kind FROM grants \
     WHERE not_after > ?1 AND revoked_at IS NULL \
+    AND NOT EXISTS (SELECT 1 FROM automatic_decisions d WHERE d.grant_id = grants.id AND d.reused = 0) \
     AND json_extract(view, '$.access.kind') IN ('commit_signing', 'github_token') \
     AND (json_extract(view, '$.access.kind') != 'github_token' \
          OR json_array_length(view, '$.access.repositories') > 0) \
@@ -173,7 +174,7 @@ pub(super) async fn end_renewed(
     now: i64,
 ) -> Result<Vec<Id>, RequestError> {
     let requests = sqlx::query(
-        "UPDATE grants SET revoked_at = ?1 \
+        "UPDATE grants SET revoked_at = ?1, revoked_by = 'renewed' \
          WHERE agent = ?2 AND id != ?3 AND revoked_at IS NULL AND not_after > ?1 \
          AND json_extract(view, '$.access.kind') = ?4 \
          RETURNING request_id",

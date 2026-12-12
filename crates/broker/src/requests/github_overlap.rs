@@ -191,7 +191,7 @@ pub(super) async fn end_overlapping(
     }
     let mut requests = Vec::new();
     for (grant, request) in grants {
-        sqlx::query("UPDATE grants SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL")
+        sqlx::query("UPDATE grants SET revoked_at = ?1, revoked_by = 'replaced' WHERE id = ?2 AND revoked_at IS NULL")
             .bind(now)
             .bind(grant.as_str())
             .execute(&mut **tx)

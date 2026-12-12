@@ -55,6 +55,47 @@ pub enum AuditEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permissions: Option<String>,
     },
+    /// The owner authorized a version of an automatic approval rule.
+    AutomaticRuleEnabled {
+        /// Rule id.
+        rule_id: Id,
+        /// Immutable version of the reviewed scope.
+        revision: i64,
+        /// Passkey that authorized this scope.
+        passkey_id: String,
+        /// Reviewed repository, enrollment, App, permissions and time limits.
+        scope: String,
+    },
+    /// The owner paused or deleted a rule and ended its grants.
+    AutomaticRuleStopped {
+        /// Rule id.
+        rule_id: Id,
+        /// Version that was stopped.
+        revision: i64,
+        /// Whether the rule was deleted.
+        deleted: bool,
+        /// Whether a verified change made the rule need owner review.
+        needs_review: bool,
+    },
+    /// An eligible request was answered by an owner's automatic approval rule.
+    AutomaticallyApproved {
+        /// Request id.
+        id: Id,
+        /// New grant or the equivalent grant already live.
+        grant_id: Id,
+        /// Rule id.
+        rule_id: Id,
+        /// Rule version at the decision.
+        revision: i64,
+        /// Window requested in seconds.
+        requested_secs: u64,
+        /// Duration of the grant in seconds.
+        granted_secs: u64,
+        /// Effective GitHub permissions.
+        permissions: String,
+        /// Whether this answer reused a live grant.
+        reused: bool,
+    },
     /// The owner denied a request.
     Denied {
         /// Request id.
@@ -317,6 +358,9 @@ pub enum AuditEvent {
         agent: AgentName,
         /// The active grant it had, if any.
         grant_id: Option<Id>,
+        /// The stored request, for refusals before a grant is issued.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<Id>,
         /// Why (a fixed phrase, never secrets).
         reason: String,
     },
@@ -522,6 +566,26 @@ pub enum AuditEvent {
         grant_id: Id,
         /// How many sessions were refused.
         count: u64,
+    },
+    /// A Serve capability was enrolled as an agent.
+    DeviceAdded {
+        /// Agent name assigned by tailnet policy.
+        agent: AgentName,
+        /// Exact GET permissions given at enrolment.
+        reads: Vec<String>,
+    },
+    /// A new short GET grant matched an operator-enrolled device read.
+    DeviceReadApproved {
+        /// Request id.
+        id: Id,
+        /// Granted id.
+        grant_id: Id,
+        /// Enrolled device.
+        agent: AgentName,
+        /// Exact GET URL.
+        url: String,
+        /// Actual duration.
+        granted_secs: u64,
     },
     /// An agent was added.
     AgentAdded {

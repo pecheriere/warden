@@ -26,7 +26,10 @@ end to end.
 
 ## One-time setup
 
-In short:
+For a dedicated, trusted machine, follow [trusted device setup](trusted-devices.md)
+instead of key enrolment below. Use a fresh name for each machine.
+
+For other setups, follow these steps.
 
 1. Pick the key for the machine:
 
@@ -34,7 +37,7 @@ In short:
    |---------|-----|
    | Linux with a TPM | A signing key in the TPM. |
    | Linux without one | A signing key from a YubiKey or a key file. A bearer key only if neither is possible, through `WARDEN_AGENT_KEY`, as `warden login` cannot store one there. |
-   | macOS, unattended | A bearer key in the login Keychain: the macOS key agents refuse to sign while the Mac is locked. |
+   | macOS, unattended | A [trusted device](trusted-devices.md) or a bearer key in the login Keychain: the macOS key agents refuse to sign while the Mac is locked. |
    | macOS, someone present | A signing key, for example in the 1Password SSH agent. |
 
 2. The owner runs `warden-server agent add`, which prints the exact
@@ -110,12 +113,13 @@ sudo apt install "./$file"              # or: sudo dnf install "./$file"
 The packages hold only the CLI. They are not signed with a package key, so
 `dnf install` of a local file relies on the check above.
 
-On another platform, build it instead, with Rust 1.99 or later. For an older
-release, which has no binaries, use its tag in the same command:
+On another platform, build the CLI from source with Rust 1.99 or later:
 
 ```sh
-cargo install --locked --git https://github.com/pecheriere/warden --tag v0.19.0 warden-broker-cli
+cargo install --locked --git https://github.com/pecheriere/warden --tag v0.20.0 warden-broker-cli
 ```
+
+For an older release without binaries, substitute that release's tag.
 
 The machine must be on the tailnet, and the tailnet policy must let it reach
 the agent API (and the relay, if you have relay targets), but **never the
@@ -123,7 +127,9 @@ approval UI**. See [Deployment](deployment.md#2-tailscale).
 
 ### Choose how the agent authenticates
 
-Every call to the broker is authenticated in one of two ways:
+A [device login](trusted-devices.md) authenticates through Serve without
+a local key. Device logins always mint GitHub tokens on demand. Otherwise
+choose between these two keys:
 
 | | Signing key | Bearer key |
 |-|-------------|------------|
@@ -386,6 +392,10 @@ command that reads or writes stdin and stdout instead.
 
 ### An HTTP API
 
+An enrolled [device GET](trusted-devices.md#use-and-revoke) requires the
+exact path and no request headers, body or query. Request it again after
+expiry. All other API calls need the usual owner-approved grant.
+
 Ask for the secret by name. You never see the secret: the broker adds it to
 your calls.
 
@@ -558,6 +568,11 @@ broker that does not support repository-scoped grants (upgrade the broker first)
 `warden doctor` checks that too. See [GitHub tokens](#github-tokens).
 Unlike every other grant, this one hands you a credential: revoking the grant stops new
 tokens, and does not recall one already minted. Do not copy the token anywhere.
+
+If the owner has enabled [automatic approval](github-app.md#automatic-approvals)
+for your agent, repository and exact permissions, the normal request can finish
+immediately. Use the expiry Warden reports. An automatic rule can shorten the
+requested window or reuse equivalent access that is already live.
 
 **Extra permissions.** A grant holds the owner's default set (`warden list` prints it; by
 default `contents`, `pull_requests` and `issues` write). When the task needs more, such as

@@ -53,7 +53,9 @@ set it up.
 
 - **Revoking a grant does not recall a token already minted.** GitHub, not warden, ends it,
   within the hour, for each repository the agent held a token for. A token is a bearer secret: whoever has it can use it until then.
-- **The CLI keeps the token** in `github-token.json` in its state directory, mode 0600, for
+- **Device logins skip the cache** and mint once per invocation, limited to
+  60 mints per agent per hour. Other programs receiving the token may store it.
+- **For key and bearer logins the CLI keeps the token** in `github-token.json` in its state directory, mode 0600, for
   that agent and broker, with one entry per repository and asked permission set. It serves that file for the rest of the hour even after you revoke
   the grant in the approval UI, because nothing tells the CLI. `warden revoke <grant>` on the
   agent's machine deletes it. To be sure, also remove the App's access on GitHub (below).
@@ -69,6 +71,34 @@ set it up.
 
 The audit log records each token minted (grant, agent, installation, repository and its id,
 the permissions GitHub granted, expiry) and each refusal, never the token. See [the threat model](threat-model.md#github-tokens).
+
+## Automatic approvals
+
+Open **Automatic approvals** in the owner’s approval UI. Choose a key-signed
+agent or [trusted device](trusted-devices.md) and one or more named repositories, review the effective GitHub
+permissions, then enable the rules with a passkey. On an eligible pending
+request, **Approve and set up automatic approval** reviews both decisions
+together. Fresh installations and upgrades start with no rules.
+
+Each rule matches one agent key or enrolled device identity, repository name and ID, App installation,
+and exact permission set. It supports routine contents, pull request and
+issue permissions, metadata read, and selected CI permissions (`checks:read`
+and `actions:read`). All extras must still be allowed in the GitHub App policy.
+Each automatic request names one repository. Releases and permissions such
+as `actions:write` and `workflows:write` require individual approval.
+
+A rule can remain enabled until paused or have an end date. Each fresh grant
+is limited by the request, the rule’s maximum grant duration (15 minutes by
+default, up to one hour), and the remaining time on the rule. An equivalent
+live grant can be reused without extending it. An agent can revoke and ask
+again while the rule is enabled. **Pause rule and revoke** ends the rule’s
+live grants and routes future requests to the phone. A token already issued
+can still last up to an hour from minting.
+
+**History** shows the goal and access requested, the approved duration,
+which rule version approved it, and whether the grant expired or was revoked.
+It also shows owner decisions and recorded policy refusals. Filter by agent,
+repository, or outcome, or open History for a rule directly from settings.
 
 ## Permissions
 

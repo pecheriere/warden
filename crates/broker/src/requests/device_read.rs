@@ -1,0 +1,209 @@
+//! Standing GETs are enrolled on the broker host. Only explicit named paths
+//! qualify. The proxy separately enforces exact URLs on every use.
+
+use super::{
+    RequestError, Requests, Scope, begin, limits, note_if_not_applied, parse, record, stored_view,
+    transition::detached,
+};
+use crate::audit::AuditEvent;
+use sqlx::{Row as _, SqliteConnection};
+use warden_broker_proto::{
+    AgentName, ApiGrant, AutomaticApproval, CreateRequest, CreatedResponse, GrantAccess, GrantView,
+    Id, Window, fingerprint,
+};
+
+struct Read {
+    agent: AgentName,
+    scope: ApiGrant,
+    request: CreateRequest,
+    slot: String,
+}
+
+impl Read {
+    fn url(&self) -> String {
+        format!("{}{}", self.scope.origin, self.scope.path_prefix)
+    }
+
+    async fn allowed(&self, conn: &mut SqliteConnection) -> Result<bool, RequestError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM device_reads d JOIN agent_identities a ON a.name=d.agent
+             WHERE a.auth_kind='device' AND a.revoked_at IS NULL AND d.agent=? AND d.secret=? AND d.url=?)
+             AND NOT EXISTS(SELECT 1 FROM requests WHERE dedupe_key=? AND status='pending')"
+        )
+        .bind(self.agent.as_str())
+        .bind(self.scope.secret.as_str())
+        .bind(self.url())
+        .bind(&self.slot)
+        .fetch_one(conn)
+        .await?)
+    }
+
+    async fn live(
+        &self,
+        conn: &mut SqliteConnection,
+        now: i64,
+    ) -> Result<Option<CreatedResponse>, RequestError> {
+        let row = sqlx::query(
+            "SELECT r.id, r.fingerprint, g.view FROM grants g JOIN requests r ON r.id=g.request_id
+            WHERE r.dedupe_key=? AND r.device_read=1 AND g.agent=? AND g.revoked_at IS NULL AND g.not_after>?"
+        )
+        .bind(&self.slot)
+        .bind(self.agent.as_str())
+        .bind(now)
+        .fetch_optional(conn)
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let view = stored_view(row.try_get("view")?)?;
+        if view.access != GrantAccess::Api(self.scope.clone()) || now < view.not_before {
+            return Err(RequestError::Rejected(
+                "device GET policy changed; revoke the old grant".into(),
+            ));
+        }
+        Ok(Some(CreatedResponse {
+            id: parse(&row, "id")?,
+            fingerprint: parse(&row, "fingerprint")?,
+            created: Some(false),
+            automatic: Some(AutomaticApproval::Reused),
+        }))
+    }
+}
+
+impl Requests {
+    pub(super) async fn device_read(
+        &self,
+        agent: &AgentName,
+        request: &CreateRequest,
+        scope: ApiGrant,
+        slot: &str,
+    ) -> Result<Option<CreatedResponse>, RequestError> {
+        if scope.methods != ["GET"] {
+            return Ok(None);
+        }
+        self.expire_due(Scope::Dedupe(slot.to_owned())).await?;
+        let this = self.clone();
+        let read = Read {
+            agent: agent.clone(),
+            scope,
+            request: request.clone(),
+            slot: slot.to_owned(),
+        };
+        let result = detached(async move { this.issue_read(&read).await }).await;
+        if let Err(RequestError::Limited(refusal)) = &result {
+            self.record_refusal(agent, *refusal).await;
+        }
+        result
+    }
+
+    async fn issue_read(&self, read: &Read) -> Result<Option<CreatedResponse>, RequestError> {
+        let _guard = self.recorded_change.lock().await;
+        let at = self.clock.now();
+        {
+            let mut conn = self.pool.acquire().await?;
+            if !read.allowed(&mut conn).await? {
+                return Ok(None);
+            }
+            if let Some(existing) = read.live(&mut conn, at).await? {
+                return Ok(Some(existing));
+            }
+            limits::check(&mut conn, &self.limits, &read.agent, &read.slot, at).await?;
+        }
+        let id = Id::random();
+        let fp = fingerprint(&read.agent, &read.request);
+        let window = read.request.window.min(Window::M15);
+        let duration = i64::try_from(window.secs())
+            .map_err(|_| RequestError::Internal("invalid read duration"))?;
+        let grant = GrantView {
+            grant_id: Id::random(),
+            not_before: at,
+            not_after: at
+                .checked_add(duration)
+                .ok_or(RequestError::Internal("invalid read expiry"))?,
+            access: GrantAccess::Api(read.scope.clone()),
+        };
+        let transition = format!("device GET approval of {id}");
+        record(
+            &self.audit,
+            vec![
+                AuditEvent::RequestCreated {
+                    id: id.clone(),
+                    agent: read.agent.clone(),
+                    fingerprint: fp.clone(),
+                    summary: format!(
+                        "GET {} for {}: {}",
+                        read.scope.secret, read.request.window, read.request.goal
+                    ),
+                    session: read.request.session.as_ref().map(ToString::to_string),
+                },
+                AuditEvent::DeviceReadApproved {
+                    id: id.clone(),
+                    grant_id: grant.grant_id.clone(),
+                    agent: read.agent.clone(),
+                    url: read.url(),
+                    granted_secs: window.secs(),
+                },
+            ],
+            &transition,
+        )
+        .await?;
+        let response = CreatedResponse {
+            id,
+            fingerprint: fp,
+            created: Some(true),
+            automatic: Some(AutomaticApproval::Granted),
+        };
+        let result = self.store_read(read, &response, &grant, duration).await;
+        note_if_not_applied(&self.audit, &result, &transition).await;
+        result?;
+        Ok(Some(response))
+    }
+
+    async fn store_read(
+        &self,
+        read: &Read,
+        response: &CreatedResponse,
+        grant: &GrantView,
+        duration: i64,
+    ) -> Result<(), RequestError> {
+        let mut tx = begin(&self.pool).await?;
+        let now = self.clock.now();
+        if now < grant.not_before
+            || now >= grant.not_after
+            || !read.allowed(&mut tx).await?
+            || read.live(&mut tx, now).await?.is_some()
+        {
+            return Err(RequestError::Contended);
+        }
+        limits::check(&mut tx, &self.limits, &read.agent, &read.slot, now).await?;
+        sqlx::query(
+            "INSERT INTO requests (id,agent,fingerprint,dedupe_key,body,approval_token_hash,
+             status,created_at,expires_at,decided_at,device_read)
+             VALUES (?,?,?,?,?,?,'approved',?,?,?,1)",
+        )
+        .bind(response.id.as_str())
+        .bind(read.agent.as_str())
+        .bind(response.fingerprint.as_str())
+        .bind(&read.slot)
+        .bind(serde_json::to_string(&read.request)?)
+        .bind(format!("device:{}", response.id.as_str()))
+        .bind(now)
+        .bind(grant.not_after)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO grants(id,request_id,agent,window_secs,not_before,not_after,view)
+             VALUES(?,?,?,?,?,?,?)",
+        )
+        .bind(grant.grant_id.as_str())
+        .bind(response.id.as_str())
+        .bind(read.agent.as_str())
+        .bind(duration)
+        .bind(grant.not_before)
+        .bind(grant.not_after)
+        .bind(serde_json::to_string(grant)?)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}

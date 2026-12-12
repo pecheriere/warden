@@ -7,27 +7,49 @@ use super::end_states::end_state;
 use super::format::secs_label;
 use super::stated::stated_lines;
 use super::{Chip, Nav, empty_icon, fingerprint_forms, layout, utc_parts};
+use crate::requests::history::{Filter, Limited, OUTCOMES};
 use crate::requests::{HistoryEntry, LinkHosts};
 
 /// Read-only list of recent requests, newest first: a card per request on a
 /// phone, a table from 720 px.
 #[must_use]
 pub fn history(entries: &[HistoryEntry], hosts: &LinkHosts) -> Markup {
-    if entries.is_empty() {
-        let content = end_state(
+    filtered(entries, &[], hosts, &Filter::default(), u32::MAX)
+}
+
+pub(in crate::approval) fn filtered(
+    entries: &[HistoryEntry],
+    limited: &[Limited],
+    hosts: &LinkHosts,
+    filter: &Filter,
+    limit: u32,
+) -> Markup {
+    if entries.is_empty() && limited.is_empty() && filter == &Filter::default() {
+        let empty = end_state(
             &Chip {
                 icon: empty_icon(),
                 text: "Nothing yet",
             },
             "History",
-            &html! { "No requests yet. Every request an agent makes shows here." },
+            &html! { "No requests yet." },
             None,
         );
-        return layout("History", Some(Nav::History), false, &content);
+        return layout("History", Some(Nav::History), false, &empty);
     }
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
     let content = html! {
         main.wide {
             h1 { "History" }
+            details.history-controls open[
+                !filter.agent.is_empty() || !filter.repository.is_empty() || !filter.outcome.is_empty() || filter.rule.is_some()
+            ] {
+                summary { "Filter requests" }
+                (filter_form(filter))
+            }
+            @if entries.is_empty() && limited.is_empty() {
+                p { "No requests match." }
+            }
+            @if !entries.is_empty() {
             table.history {
                 thead {
                     tr {
@@ -36,16 +58,7 @@ pub fn history(entries: &[HistoryEntry], hosts: &LinkHosts) -> Markup {
                     }
                 }
                 tbody {
-                    @for entry in entries {
-                        @let subject = match &entry.request.access {
-                            Access::Ssh { target, user, .. } => format!("{user}@{target}"),
-                            Access::Api { secret, .. } => format!("api:{secret}"),
-                            Access::CommitSigning {} => "commit signing".to_owned(),
-                            Access::GithubToken(github) => github.summary(),
-                            Access::Release {
-                                repository, tag, ..
-                            } => format!("release {tag} of {repository}"),
-                        };
+                    @for entry in entries.iter().take(limit) {
                         // On a phone each row is a card; `data-label` names
                         // the cell there, where the header row is hidden.
                         @let (date, time) = utc_parts(entry.created_at);
@@ -58,15 +71,37 @@ pub fn history(entries: &[HistoryEntry], hosts: &LinkHosts) -> Markup {
                                 bdi { (entry.request.goal) }
                                 (stated_lines(&entry.request, hosts))
                             }
-                            td data-label="Access" { code { (subject) } }
+                            td data-label="Access" { (access(&entry.request.access)) }
                             td data-label="Fingerprint" { span { (fingerprint_forms(&entry.fingerprint)) } }
-                            td data-label="Status" { span.chip { (entry.status) } }
+                            td data-label="Status" { (decision(entry)) }
                             td data-label="Window" {
-                                @match entry.granted_secs {
-                                    Some(secs) => (secs_label(secs)),
-                                    None => { "asked " (entry.request.window.to_string()) },
+                                "Asked " (entry.request.window)
+                                @if let Some(secs) = entry.granted_secs {
+                                    span { "Granted " (secs_label(secs)) }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            @if entries.len() > limit {
+                @if let Some(last) = entries.iter().take(limit).next_back() {
+                    a.btn.ghost href=(filter.older(Some(&last.id), filter.before_limit)) { "Older requests" }
+                }
+            }
+            }
+            @if !limited.is_empty() {
+                section.card {
+                    h2 { "Requests over the limit" }
+                    ul {
+                        @for entry in limited.iter().take(limit) {
+                            li { (timestamp(entry.created_at)) " · " bdi { (entry.agent) }
+                                " · " (entry.rate) " over rate limit, " (entry.pending) " over pending limit" }
+                        }
+                    }
+                    @if limited.len() > limit {
+                        @if let Some(last) = limited.iter().take(limit).next_back() {
+                            a.btn.ghost href=(filter.older(filter.before.as_ref(), Some(last.id))) { "Older rate limits" }
                         }
                     }
                 }
@@ -74,4 +109,115 @@ pub fn history(entries: &[HistoryEntry], hosts: &LinkHosts) -> Markup {
         }
     };
     layout("History", Some(Nav::History), false, &content)
+}
+
+fn access(access: &Access) -> Markup {
+    html! {
+        @match access {
+            Access::Ssh { target, user, .. } => { code { (user) "@" (target) } }
+            Access::Api { secret, methods, path_prefix } => {
+                code { "api:" (secret) }
+                @if let Some(methods) = methods {
+                    span.detail { (methods.join(", ")) }
+                } @else {
+                    span.detail { "Default read-only methods" }
+                }
+                @if let Some(path) = path_prefix {
+                    code { bdi { (path) } }
+                }
+            }
+            Access::CommitSigning {} => { code { "commit signing" } }
+            Access::GithubToken(github) => { code { (github.summary()) } }
+            Access::Release { repository, tag, commit } => {
+                code { "release " (tag) " of " (repository) }
+                code { (commit) }
+            }
+        }
+    }
+}
+
+fn filter_form(filter: &Filter) -> Markup {
+    html! {
+        form.history-filter action="/history" method="get" {
+            @if let Some(rule) = &filter.rule {
+                input type="hidden" name="rule" value=(rule);
+            }
+            div {
+                label.label for="history-agent" { "Agent" }
+                input #history-agent type="text" name="agent" value=(filter.agent) maxlength="64";
+            }
+            div {
+                label.label for="history-repo" { "Repository" }
+                input #history-repo type="text" name="repository" value=(filter.repository)
+                    placeholder="owner/repo" maxlength="140";
+            }
+            div {
+                label.label for="history-outcome" { "Outcome" }
+                select #history-outcome name="outcome" {
+                    @for (value, label) in OUTCOMES {
+                        option value=(value) selected[filter.outcome == value] { (label) }
+                    }
+                }
+            }
+            button.btn.ghost type="submit" { "Apply filters" }
+            a.btn.ghost href="/history" { "Clear filters" }
+        }
+    }
+}
+
+fn timestamp(value: i64) -> String {
+    let (date, time) = utc_parts(value);
+    format!("{date} {time}")
+}
+
+fn decision(entry: &HistoryEntry) -> Markup {
+    let details = &entry.details;
+    html! {
+        @if details.device_read { span.chip { "Automatic device GET" } } @else if let Some(automatic) = &details.automatic {
+            span.chip { @if automatic.reused { "Reused grant" } @else { "Automatically approved" } }
+            a href=(format!("/automatic/{}/versions/{}", automatic.rule, automatic.revision)) {
+                "Rule version " (automatic.revision)
+            }
+        } @else {
+            span.chip {
+                @match entry.status.as_str() {
+                    "refused" => "Refused by policy",
+                    "denied" => "Denied by owner",
+                    "error" => "Failed",
+                    "revoked" if details.grant.is_some() => "Approved",
+                    "approved" => "Approved",
+                    "pending" => "Pending",
+                    "cancelled" => "Cancelled",
+                    "expired" => "Expired",
+                    other => (other),
+                }
+            }
+        }
+        @if let Some(reason) = &details.refused {
+            span.detail { (reason) }
+        }
+        @if let Some(revoked) = details.revoked_at {
+            span { "Revoked " (timestamp(revoked))
+                @if let Some(by) = &details.revoked_by { " · " (by) }
+            }
+        } @else if let Some(expires) = details.grant_expires {
+            span { @if details.grant_expired { "Expired " } @else { "Expires " } (timestamp(expires)) }
+        }
+        @if let Some(grant) = &details.grant {
+            details {
+                summary { "Grant details" }
+                @if let Some(time) = details.decided_at {
+                    p { "Decided " (timestamp(time)) }
+                }
+                @if let Some(permissions) = &details.permissions {
+                    p { code { (permissions) } }
+                }
+                @if let Some(original) = details.grant_request.as_ref().filter(|id| *id != &entry.id) {
+                    a href=(format!("/history?request={original}")) { "Original grant request" }
+                } @else {
+                    code { (grant) }
+                }
+            }
+        }
+    }
 }

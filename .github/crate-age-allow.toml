@@ -14,3 +14,18 @@ reason = "First release fixing RUSTSEC-2026-0620."
 name = "pin-project-lite"
 version = "0.2.19"
 reason = "Only non-yanked compatible release. Approved for the upstream soundness fix in https://github.com/taiki-e/pin-project-lite/issues/100"
+
+[[allow]]
+name = "serde_json"
+version = "1.0.157"
+reason = "Oldest release fixing RUSTSEC-2026-0649 and RUSTSEC-2026-0650."
+
+[[allow]]
+name = "ecdsa"
+version = "0.17.1"
+reason = "Oldest ECDSA release fixing deterministic P-521 signing in RUSTSEC-2026-0662."
+
+[[allow]]
+name = "p521"
+version = "0.14.1"
+reason = "Oldest P-521 release fixing RUSTSEC-2026-0662."

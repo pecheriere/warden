@@ -44,6 +44,7 @@ const EXPIRED_DURING: &str = "grant expired during the call";
 pub(super) async fn mint(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
+    identity: Option<axum::Extension<crate::identity::RuleIdentity>>,
     body: Result<ApiJson<serde_json::Value>, Failure>,
 ) -> Result<Json<GithubTokenResponse>, Failure> {
     // Fixed text, as it goes in the audit log: a parser's message can quote the body.
@@ -59,7 +60,8 @@ pub(super) async fn mint(
         serde_json::from_value::<GithubTokenRequest>(value)
             .map_err(|_| refused(StatusCode::BAD_REQUEST, "the request body is not valid"))
     });
-    tokio::spawn(audited(state, agent, body))
+    let key = identity.map(|axum::Extension(id)| id.0);
+    tokio::spawn(audited(state, agent, key, body))
         .await
         .map_err(|_| Failure::Request(RequestError::Internal("minting task failed")))?
         .map(Json)
@@ -68,10 +70,11 @@ pub(super) async fn mint(
 async fn audited(
     state: AppState,
     agent: AgentName,
+    key: Option<String>,
     body: Result<GithubTokenRequest, Failure>,
 ) -> Result<GithubTokenResponse, Failure> {
     let mut grant_id = None;
-    let result = attempt(&state, &agent, body, &mut grant_id).await;
+    let result = attempt(&state, &agent, key.as_deref(), body, &mut grant_id).await;
     if let Err(failure) = &result {
         let reason = failure.outcome();
         tracing::info!(agent = %agent, reason = %reason, "GitHub token refused");
@@ -90,6 +93,7 @@ fn refused(status: StatusCode, message: impl Into<String>) -> Failure {
 async fn attempt(
     state: &AppState,
     agent: &AgentName,
+    authenticated_key: Option<&str>,
     body: Result<GithubTokenRequest, Failure>,
     seen: &mut Option<Id>,
 ) -> Result<GithubTokenResponse, Failure> {
@@ -110,6 +114,13 @@ async fn attempt(
         GithubLookup::One(active) => active,
     };
     *seen = Some(active.grant_id.clone());
+    if !state
+        .requests
+        .automatic_grant_key_matches(&active.grant_id, agent, authenticated_key)
+        .await?
+    {
+        return Err(refused(StatusCode::FORBIDDEN, NO_ACTIVE_GRANT));
+    }
     if !(Window::MIN.secs()..=Window::MAX.secs()).contains(&active.window_secs)
         || !active.window_secs.is_multiple_of(60)
     {
@@ -151,24 +162,7 @@ async fn attempt(
         state.clock.now(),
     )
     .await
-    .map_err(|e| {
-        // The error's text is fixed and carries nothing GitHub said. A token that
-        // was not limited as asked was dropped unread, and nothing is retried.
-        tracing::warn!(agent = %agent, error = %e, "minting a GitHub token failed");
-        match e {
-            github_app::MintError::NotAccessible | github_app::MintError::WrongScope => {
-                refused(StatusCode::CONFLICT, REPOSITORY_UNREACHABLE)
-            }
-            github_app::MintError::Key
-            | github_app::MintError::Unreachable
-            | github_app::MintError::Refused(_)
-            | github_app::MintError::Malformed
-            | github_app::MintError::TooLarge
-            | github_app::MintError::Compressed => {
-                refused(StatusCode::SERVICE_UNAVAILABLE, GITHUB_UNAVAILABLE)
-            }
-        }
-    })?;
+    .map_err(|error| mint_refusal(agent, &error))?;
 
     let event = AuditEvent::GithubTokenMinted {
         grant_id: grant_id.clone(),
@@ -185,6 +179,13 @@ async fn attempt(
         .append(event)
         .await
         .map_err(RequestError::from)?;
+    if !state
+        .requests
+        .automatic_grant_key_matches(&grant_id, agent, authenticated_key)
+        .await?
+    {
+        return Err(ended(state, agent, &grant_id, REVOKED_DURING).await);
+    }
     still_the_grant(state, agent, &request, &grant_id, repository.id).await?;
     tracing::info!(agent = %agent, grant = %grant_id, "GitHub token minted");
     Ok(GithubTokenResponse {
@@ -195,6 +196,23 @@ async fn attempt(
         repository_id: repository.id,
         permissions: Some(minted.granted.into()),
     })
+}
+
+fn mint_refusal(agent: &AgentName, error: &github_app::MintError) -> Failure {
+    tracing::warn!(agent = %agent, %error, "minting a GitHub token failed");
+    match error {
+        github_app::MintError::NotAccessible | github_app::MintError::WrongScope => {
+            refused(StatusCode::CONFLICT, REPOSITORY_UNREACHABLE)
+        }
+        github_app::MintError::Key
+        | github_app::MintError::Unreachable
+        | github_app::MintError::Refused(_)
+        | github_app::MintError::Malformed
+        | github_app::MintError::TooLarge
+        | github_app::MintError::Compressed => {
+            refused(StatusCode::SERVICE_UNAVAILABLE, GITHUB_UNAVAILABLE)
+        }
+    }
 }
 
 /// The check after GitHub answered and the mint was logged: the same pick for the same

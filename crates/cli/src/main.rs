@@ -172,12 +172,19 @@ async fn run(cmd: Cmd) -> Result<()> {
         Cmd::Login {
             server,
             agent,
+            device: true,
+            ..
+        } => login::device(server, agent).await,
+        Cmd::Login {
+            server,
+            agent,
             ssh_key: None,
             ..
         } => login(server, agent),
         Cmd::Login {
             server,
             agent,
+            device: false,
             ssh_key: Some(ssh_key),
             ssh_agent_socket,
             audience,
