@@ -1,18 +1,23 @@
 # Security assessment
 
+**2026-12-12, release 0.21.0.** Reviewed device authentication, remembered
+permissions and dependency updates. A trusted device can reuse a remembered
+permission while the screen is locked. Remove the rule and revoke its grants
+if the device is compromised. Disable the device in tailnet policy as well.
+The relay now verifies RSA host keys with RustCrypto `rsa` 0.10.0. The
+RUSTSEC-2023-0071 exception is gone. The GitHub Apps still sign through AWS-LC.
+
 **2026-12-11, dependency age.** The shorter three-day waiting period leaves
 less time to catch a broken or compromised release. CI and the release workflow
 check both Cargo lockfiles, including transitive updates.
 
-**2026-12-11, unreleased device authentication.** Enrolment extends trust
+**2026-12-11, device authentication.** Enrolment extends trust
 to the Serve proxy, the tailnet policy administrators and every process on
 the selected device. Direct access to the backend would allow impersonation.
 Keep this disabled on shared hosts. Restrict each source and review the
 response data of any standing GET. Device mode skips the disk token cache,
 but a leaked GitHub token remains usable for up to one hour. See the
 [deployment checks](trusted-devices.md#before-enabling).
-
-**Date: 2026-12-11.** Reviewed for the unreleased automatic approval changes.
 
 **2026-12-11, remembered permissions.** Risks 1, 2 and 9 now extend to
 shells, API calls, signing and sensitive GitHub permissions. A compromised
