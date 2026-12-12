@@ -169,6 +169,10 @@ enum Ceremony {
         binding: ApprovalBinding,
         state: PasskeyAuthentication,
     },
+    AutomaticRule {
+        digest: String,
+        state: PasskeyAuthentication,
+    },
 }
 
 struct Pending {
@@ -382,6 +386,22 @@ impl Passkeys {
         &self,
         binding: ApprovalBinding,
     ) -> Result<(Id, RequestChallengeResponse), PasskeyError> {
+        self.begin_authentication(|state| Ceremony::Approval { binding, state })
+            .await
+    }
+
+    pub(super) async fn begin_automatic_rule(
+        &self,
+        digest: String,
+    ) -> Result<(Id, RequestChallengeResponse), PasskeyError> {
+        self.begin_authentication(|state| Ceremony::AutomaticRule { digest, state })
+            .await
+    }
+
+    async fn begin_authentication(
+        &self,
+        ceremony: impl FnOnce(PasskeyAuthentication) -> Ceremony,
+    ) -> Result<(Id, RequestChallengeResponse), PasskeyError> {
         let now = self.clock.now();
         let passkeys: Vec<Passkey> = self.stored().await?.into_iter().map(|(_, p)| p).collect();
         if passkeys.is_empty() {
@@ -391,7 +411,7 @@ impl Passkeys {
             .webauthn
             .start_passkey_authentication(&passkeys)
             .map_err(PasskeyError::Verification)?;
-        let id = self.insert(Ceremony::Approval { binding, state }, now)?;
+        let id = self.insert(ceremony(state), now)?;
         Ok((id, options))
     }
 
@@ -415,7 +435,7 @@ impl Passkeys {
     pub fn take_approval(&self, ceremony: &Id) -> Result<ApprovalCeremony, PasskeyError> {
         match self.take(ceremony)? {
             Ceremony::Approval { binding, state } => Ok(ApprovalCeremony { binding, state }),
-            Ceremony::Registration { .. } => Err(PasskeyError::WrongCeremony),
+            _ => Err(PasskeyError::WrongCeremony),
         }
     }
 
@@ -433,6 +453,29 @@ impl Passkeys {
         cred: &PublicKeyCredential,
     ) -> Result<String, PasskeyError> {
         let ApprovalCeremony { state, .. } = ceremony;
+        self.finish_authentication(state, cred).await
+    }
+
+    pub(super) async fn finish_automatic_rule(
+        &self,
+        id: &Id,
+        expected_digest: &str,
+        cred: &PublicKeyCredential,
+    ) -> Result<String, PasskeyError> {
+        let Ceremony::AutomaticRule { digest, state } = self.take(id)? else {
+            return Err(PasskeyError::WrongCeremony);
+        };
+        if digest != expected_digest {
+            return Err(PasskeyError::WrongCeremony);
+        }
+        self.finish_authentication(state, cred).await
+    }
+
+    async fn finish_authentication(
+        &self,
+        state: PasskeyAuthentication,
+        cred: &PublicKeyCredential,
+    ) -> Result<String, PasskeyError> {
         let result = match self.webauthn.finish_passkey_authentication(cred, &state) {
             Ok(result) => result,
             // webauthn-rs checks the counter against the snapshot taken at
@@ -570,6 +613,11 @@ impl Passkeys {
             }
             Ceremony::Approval { binding, .. } => {
                 make_room_for_approval(&mut map, &binding.request_id);
+                if map.len() - registrations(&map) >= MAX_APPROVAL_CEREMONIES {
+                    return Err(PasskeyError::Busy);
+                }
+            }
+            Ceremony::AutomaticRule { .. } => {
                 if map.len() - registrations(&map) >= MAX_APPROVAL_CEREMONIES {
                     return Err(PasskeyError::Busy);
                 }

@@ -7,7 +7,7 @@
 //! request cannot produce. Every response carries a strict CSP; the only
 //! script is `/static/warden.js`.
 
-use axum::extract::{DefaultBodyLimit, FromRequestParts as _, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts as _, Path, Query, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -29,6 +29,7 @@ use crate::requests::{
 
 use self::passkeys::{ApprovalBinding, PasskeyError};
 
+mod automatic;
 mod github_token;
 mod grant;
 pub mod pages;
@@ -86,6 +87,7 @@ pub fn router(state: AppState) -> Router {
         .route("/approve/{token}/begin", post(approve_begin))
         .route("/approve/{token}/finish", post(approve_finish))
         .route("/approve/{token}/deny", post(deny))
+        .route("/approve/{token}/automatic", get(automatic::for_request))
         .route("/pending", get(pending::page))
         .route("/pending/live", get(pending::live))
         .route("/pending/{id}/open", post(pending::open))
@@ -95,6 +97,16 @@ pub fn router(state: AppState) -> Router {
         .route("/grants/{id}/revoke", post(revoke_grant))
         .route("/grants/{id}/renew", post(renew::renew))
         .route("/history", get(history_page))
+        .route("/automatic", get(automatic::page))
+        .route("/automatic/review", get(automatic::review))
+        .route("/automatic/begin", post(automatic::begin))
+        .route("/automatic/finish", post(automatic::finish))
+        .route("/automatic/{id}/pause", post(automatic::pause))
+        .route("/automatic/{id}/delete", post(automatic::delete))
+        .route(
+            "/automatic/{id}/versions/{revision}",
+            get(automatic::version),
+        )
         .route("/enroll", get(enroll_page))
         .route("/enroll/begin", post(enroll_begin))
         .route("/enroll/finish", post(enroll_finish))
@@ -446,11 +458,42 @@ async fn grants_live(State(state): State<AppState>) -> Response {
     Json(live).into_response()
 }
 
-async fn history_page(State(state): State<AppState>) -> Response {
-    match state.requests.history(HISTORY_LIMIT).await {
-        Ok(entries) => pages::history(&entries, state.requests.link_hosts()).into_response(),
-        Err(e) => internal_page("history page", &e),
-    }
+async fn history_page(
+    State(state): State<AppState>,
+    Query(filter): Query<crate::requests::history::Filter>,
+) -> Response {
+    let entries = match state
+        .requests
+        .filtered_history(&filter, HISTORY_LIMIT + 1)
+        .await
+    {
+        Ok(entries) => entries,
+        Err(e) => return request_error(&e),
+    };
+    let limited = if (filter.outcome.is_empty() || filter.outcome == "limited")
+        && filter.repository.is_empty()
+        && filter.rule.is_none()
+        && filter.request.is_none()
+    {
+        match state
+            .requests
+            .limited_history(&filter, HISTORY_LIMIT + 1)
+            .await
+        {
+            Ok(entries) => entries,
+            Err(e) => return request_error(&e),
+        }
+    } else {
+        Vec::new()
+    };
+    pages::history_filtered(
+        &entries,
+        &limited,
+        state.requests.link_hosts(),
+        &filter,
+        HISTORY_LIMIT,
+    )
+    .into_response()
 }
 
 async fn enroll_page() -> Response {

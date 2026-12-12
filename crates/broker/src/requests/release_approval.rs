@@ -87,7 +87,7 @@ pub(super) async fn end_replaced(
         }
         let grant: Id = parse(row, "id")?;
         let request: Id = parse(row, "request_id")?;
-        sqlx::query("UPDATE grants SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL")
+        sqlx::query("UPDATE grants SET revoked_at = ?1, revoked_by = 'replaced' WHERE id = ?2 AND revoked_at IS NULL")
             .bind(now)
             .bind(grant.as_str())
             .execute(&mut **tx)

@@ -193,6 +193,7 @@ impl Requests {
         reason: String,
     ) {
         let event = AuditEvent::GithubTokenRefused {
+            request_id: None,
             agent: agent.clone(),
             grant_id,
             reason: bounded_text(reason),

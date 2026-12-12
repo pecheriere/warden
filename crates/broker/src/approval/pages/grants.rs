@@ -166,7 +166,7 @@ pub fn grants(
             h1 { "Active grants" }
             (unwritten_warning(unwritten))
             @for grant in grants {
-                section.card.grant {
+                section class=(if grant.automatic_rule.is_some() { "card grant automatic-grant" } else { "card grant" }) {
                     div.field.tight {
                         span.who #(format!("agent-{}", grant.grant_id)) { bdi { (grant.agent) } }
                         (grant_access(grant))
@@ -194,12 +194,20 @@ pub fn grants(
                     // Every button reads "Revoke"; the description says whose
                     // grant and which one.
                     div.grant-actions {
-                        @if renewable(&grant.access) {
+                        @if let Some(rule) = &grant.automatic_rule {
+                            button.revoke type="button" data-stop-rule=(format!("/automatic/{rule}/pause"))
+                                aria-describedby=(format!("agent-{0} grant-{0}", grant.grant_id)) { "Pause rule and revoke" }
+                        } @else if renewable(&grant.access) {
                             button.renew type="button" data-grant=(grant.grant_id)
                                 aria-describedby=(format!("agent-{0} grant-{0}", grant.grant_id)) { "Renew" }
                         }
                         button.revoke type="button" data-grant=(grant.grant_id)
-                            aria-describedby=(format!("agent-{0} grant-{0}", grant.grant_id)) { "Revoke" }
+                            aria-describedby=(format!("agent-{0} grant-{0}", grant.grant_id)) {
+                                @if grant.automatic_rule.is_some() { "Revoke this grant" } @else { "Revoke" }
+                            }
+                    }
+                    @if grant.automatic_rule.is_some() {
+                        p.detail { "An enabled rule can approve the agent’s next request." }
                     }
                     // Under the details and the button, across the card.
                     (live_area(grant, live.iter().find(|l| l.grant_id == grant.grant_id)))

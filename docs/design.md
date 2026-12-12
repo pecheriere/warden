@@ -1,7 +1,7 @@
 # warden — design
 
 This document records the intent and design of warden. It describes the full
-v1 design; the current release (0.19.0) implements the SSH certificate mode
+v1 design; the current release (0.20.0) implements the SSH certificate mode
 (§8.1), the SSH relay mode (§8.2) and the HTTP proxy mode (§8.3), and also signs
 commits through the broker, which the
 [threat model](threat-model.md#commit-signing) describes. It also mints
@@ -58,7 +58,8 @@ and secure by construction.
 
 ## 3. Non-goals (v1)
 
-- Standing / "always allow" approvals. Every window starts with an owner tap.
+- Standing credentials. Optional [automatic GitHub approvals](github-app.md#automatic-approvals)
+  issue ordinary expiring grants under a rule the owner reviewed with a passkey.
 - Multiple approvers, quorum, teams, RBAC.
 - Keystroke/session recording for SSH (session start/end and bytes only).
 - Revocation of already-issued certificates on target hosts (KRL

@@ -195,3 +195,86 @@ async fn database_failure_is_500_and_logged_without_the_key() {
     assert!(logs.contains("closed"), "{logs}");
     assert!(!logs.contains(key.expose()), "{logs}");
 }
+
+#[tokio::test]
+async fn devices_need_enrolment_and_one_exact_serve_capability() {
+    let (router, broker) = app().await;
+    let state = broker.state();
+    let name = "build-agent".parse().unwrap();
+    let auth = ("Authorization", "WardenDevice build-agent");
+    let header = "Tailscale-App-Capabilities";
+    let cap = (
+        header,
+        r#"{"github.com/pecheriere/warden/device":[{"agent":"build-agent"}]}"#,
+    );
+    let ok = [auth, cap];
+    assert_eq!(
+        call(&router, &ok, "/agent").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    agents::add_device(&state.pool, &state.audit, &name)
+        .await
+        .unwrap();
+    let info = agents::list(&state.pool).await.unwrap();
+    assert!(info.iter().any(|a| a.name == name
+        && a.auth == agents::AuthKind::Device
+        && a.fingerprint.as_deref() == Some("device:build-agent")));
+    assert_eq!(
+        call(&router, &ok, "/agent").await,
+        (StatusCode::OK, "hello build-agent".to_owned())
+    );
+    assert_eq!(call(&router, &ok, "/owner").await.0, StatusCode::FORBIDDEN);
+    for headers in [
+        vec![auth],
+        vec![cap],
+        vec![auth, cap, cap],
+        vec![auth, cap, auth],
+        vec![auth, cap, ("Warden-Signature", "invalid")],
+        vec![auth, ("Tailscale-User-Login", OWNER)],
+        vec![auth, (header, "invalid")],
+        vec![
+            auth,
+            (
+                header,
+                r#"{"github.com/pecheriere/warden/device":[{"agent":"other"}]}"#,
+            ),
+        ],
+        vec![
+            auth,
+            (
+                header,
+                r#"{"github.com/pecheriere/warden/device":[{"agent":"build-agent"},{"agent":"other"}]}"#,
+            ),
+        ],
+    ] {
+        assert!(!call(&router, &headers, "/agent").await.0.is_success());
+    }
+    agents::revoke(&state.pool, &name, 1).await.unwrap();
+    assert_eq!(
+        call(&router, &ok, "/agent").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(
+        agents::add_device(&state.pool, &state.audit, &name)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn capability_cannot_take_over_a_bearer_agent() {
+    let (router, broker) = app().await;
+    let name = "other".parse().unwrap();
+    let _key = agents::add(&broker.state().pool, &name).await.unwrap();
+    let headers = [
+        ("Authorization", "WardenDevice other"),
+        (
+            "Tailscale-App-Capabilities",
+            r#"{"github.com/pecheriere/warden/device":[{"agent":"other"}]}"#,
+        ),
+    ];
+    assert_eq!(
+        call(&router, &headers, "/agent").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}

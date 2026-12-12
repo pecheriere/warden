@@ -107,6 +107,14 @@ enum AuditCommand {
 
 #[derive(Subcommand)]
 enum AgentCommand {
+    /// Trust the Serve app capability for this agent. Only behind a trusted
+    /// Serve listener with a device-specific grant. See docs/deployment.md.
+    AddDevice {
+        name: AgentName,
+        /// Allow one exact, parameterless GET without a phone prompt. Repeatable.
+        #[arg(long, value_name = "SECRET=HTTPS_URL")]
+        allow_get: Vec<agents::DeviceRead>,
+    },
     /// Create an agent and print the command to run on its machine. With
     /// --public-key it signs its requests with that SSH key and no bearer
     /// key is made; without, its bearer key is printed once, on stdout.
@@ -231,6 +239,13 @@ async fn main() -> Result<ExitCode> {
 async fn agent(command: AgentCommand) -> Result<()> {
     let pool = store::open(&db_path()?).await?;
     match command {
+        AgentCommand::AddDevice { name, allow_get } => {
+            let audit = open_audit().await?;
+            agents::add_device_with_reads(&pool, &audit, &name, &allow_get).await?;
+            eprintln!(
+                "enrolled device {name}; anyone with its Serve capability can act as this agent"
+            );
+        }
         AgentCommand::Add {
             name,
             server,

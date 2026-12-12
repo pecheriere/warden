@@ -149,10 +149,17 @@ fn local_subject(record: &agent::GrantRecord) -> String {
 pub(crate) async fn revoke(grant: &Id) -> Result<()> {
     // Stop the local agent first: the grant is unusable here whatever the
     // broker answers.
-    let local =
-        agent::discard_grant(grant)? | http::discard(grant)? | github_token::discard(grant)?;
-    let (_, client) = client()?;
-    client.revoke(grant).await?;
+    let ssh = agent::discard_grant(grant);
+    let api = http::discard(grant);
+    let broker = async {
+        let (_, client) = client()?;
+        client.revoke(grant).await?;
+        Ok::<(), anyhow::Error>(())
+    };
+    let (broker, github) = tokio::join!(broker, github_token::discard(grant));
+    broker?;
+    let local = local_cleanup(ssh, api, github)
+        .context("broker revoked the grant, but local cleanup failed")?;
     eprintln!(
         "revoked grant {grant}{}",
         if local {
@@ -162,6 +169,10 @@ pub(crate) async fn revoke(grant: &Id) -> Result<()> {
         }
     );
     Ok(())
+}
+
+fn local_cleanup(ssh: Result<bool>, api: Result<bool>, github: Result<bool>) -> Result<bool> {
+    Ok(ssh? | api? | github?)
 }
 
 #[cfg(test)]

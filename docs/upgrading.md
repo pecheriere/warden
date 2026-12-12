@@ -26,7 +26,18 @@ Then follow the steps for your setup, which include how to roll back:
 Do not let an automatic updater upgrade warden, because it would migrate the
 database without a backup.
 
+## Trusted devices
+
+Migration 0015 preserves existing logins and rules. The operator must
+[enrol new names](trusted-devices.md) to enable device authentication.
+Upgrade the broker first and use a matching CLI. Take the backup above
+before starting. Downgrading requires restoring that backup.
+
 ## Passkeys
+
+Migration 0014 preserves enrolled passkeys and indexes existing requests for
+History. On upgrade, the owner can create rules in the approval UI. See
+[Automatic approvals](github-app.md#automatic-approvals).
 
 The broker uses WebAuthn 0.6.2 with RustCrypto. Passkeys enrolled on 0.5.5
 continue to work without re-enrollment or a database migration. Source builds

@@ -376,12 +376,7 @@ async fn request_grant(
         }
         Err(refused) => return Err(refused),
     };
-    eprintln!(
-        "request {}, fingerprint {} ({}) — waiting for approval…",
-        created.id,
-        created.fingerprint.words(),
-        created.fingerprint
-    );
+    show_request_decision(&created);
 
     let created_at = unix_now();
     let deadline = Instant::now() + DECISION_TIMEOUT;
@@ -439,6 +434,24 @@ async fn request_grant(
     }
 }
 
+fn show_request_decision(created: &CreatedResponse) {
+    use warden_broker_proto::AutomaticApproval;
+    match created.automatic {
+        Some(AutomaticApproval::Granted) => {
+            eprintln!("request {} automatically approved", created.id);
+        }
+        Some(AutomaticApproval::Reused) => {
+            eprintln!("request {} matched an existing grant", created.id);
+        }
+        None => eprintln!(
+            "request {}, fingerprint {} ({}) — waiting for approval…",
+            created.id,
+            created.fingerprint.words(),
+            created.fingerprint
+        ),
+    }
+}
+
 /// Whether `created`, the broker's answer to `req`, may be waited on, and if so
 /// whether this command made it, which only then is its to withdraw on Ctrl-C.
 ///
@@ -468,7 +481,7 @@ fn answered_is_ours(
         Answered::Same | Answered::Other => {}
     }
     let ours = made_here(created, answered);
-    if !ours {
+    if !ours && created.automatic.is_none() {
         eprintln!(
             "warden: {} made elsewhere is already pending (id {}); waiting on it instead. \
              It is not this command's, so Ctrl-C leaves it pending",

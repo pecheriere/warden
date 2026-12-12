@@ -6,6 +6,41 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in trusted devices authenticate through Tailscale Serve without a local
+  Warden key. Device logins skip the GitHub token cache. Owners can review
+  GitHub rules for devices and broker operators can enrol exact GET URLs.
+  Migration 0015 adds device identities and read permissions. Existing
+  agents and approvals keep their current behaviour.
+
+## [0.20.0] - 2026-12-11
+
+### Added
+
+- Owners can use a passkey to enable automatic approval of routine GitHub
+  grants for named key-signed agents and repositories. Each grant keeps its
+  own expiry. Pausing a rule revokes the grants it issued.
+- Approval History shows what was requested and granted, the automatic
+  approval rule, and how the grant ended. Filter by agent, repository or
+  outcome and load older entries.
+
+### Fixed
+
+- `warden revoke` reaches the broker even if local cleanup fails. GitHub token
+  cache updates and removals use the same lock.
+
+### Security
+
+- Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+- Use the patched P-521 and ECDSA releases for RUSTSEC-2026-0662 and replace
+  yanked Serde releases with the latest releases that meet the dependency age rule.
+
+### Upgrading
+
+- Migration 0014 adds automatic approval rules and indexes earlier requests
+  for History. Existing deployments start with no automatic approval rules.
+
 ## [0.19.0] - 2026-12-03
 
 ### Upgrading

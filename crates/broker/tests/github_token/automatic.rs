@@ -1,0 +1,417 @@
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use ssh_key::{Algorithm, PrivateKey};
+use std::time::Duration;
+use warden_broker::requests::Clock as _;
+use warden_broker::testkit::upstream::HttpsUpstream;
+use warden_broker::testkit::{TestBroker, TestResponse};
+use warden_broker_proto::{
+    AutomaticApproval, CreateRequest, CreatedResponse, GrantView, Id, RequestStatus, Window,
+};
+
+const AGENT: &str = "build-agent";
+const REPO: &str = "example-owner/example-repo";
+
+async fn start() -> (TestBroker, HttpsUpstream, PrivateKey) {
+    let (broker, _, upstream) = super::configured_on_fake().await;
+    let key = broker.add_signing_agent(AGENT, Algorithm::Ed25519).await;
+    (broker, upstream, key)
+}
+
+fn resolved(broker: &TestBroker, upstream: &HttpsUpstream, id: u64) {
+    upstream.script_github_token(super::resolved(broker, &[(id, REPO)]));
+}
+
+async fn create(broker: &TestBroker, key: &PrivateKey, request: &CreateRequest) -> TestResponse {
+    broker
+        .api_signed(
+            key,
+            AGENT,
+            "POST",
+            "/v1/requests",
+            &serde_json::to_vec(request).unwrap(),
+        )
+        .await
+}
+
+fn parsed(response: &TestResponse) -> CreatedResponse {
+    assert_eq!(response.status, StatusCode::CREATED, "{}", response.body);
+    serde_json::from_value(response.json()).unwrap()
+}
+
+async fn status(broker: &TestBroker, id: &Id) -> RequestStatus {
+    broker
+        .state()
+        .requests
+        .status(&AGENT.parse().unwrap(), id, Duration::ZERO)
+        .await
+        .unwrap()
+}
+
+async fn granted(broker: &TestBroker, id: &Id) -> GrantView {
+    let RequestStatus::Approved(grant) = status(broker, id).await else {
+        panic!("grant {id} was not approved");
+    };
+    grant
+}
+
+fn input() -> Value {
+    json!({"rule":{
+        "agent": AGENT, "repositories": [REPO], "cap": "15m",
+        "extras": null, "expires_at": null, "replace": null
+    },"approval": null})
+}
+
+fn digest(page: &TestResponse) -> &str {
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    page.body
+        .split_once("data-digest=\"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0
+}
+
+async fn review(broker: &TestBroker, upstream: &HttpsUpstream) -> TestResponse {
+    resolved(broker, upstream, 1001);
+    broker.get("/automatic/review?agent=build-agent&repositories=example-owner%2Fexample-repo&extras=&cap=15m").await
+}
+
+async fn enable(broker: &TestBroker, upstream: &HttpsUpstream) -> Id {
+    let mut authenticator = broker.enroll_soft_passkey().await;
+    let review = review(broker, upstream).await;
+    resolved(broker, upstream, 1001);
+    let started = broker
+        .post_json(
+            "/automatic/begin",
+            &json!({"input":input(),"digest":digest(&review)}),
+        )
+        .await;
+    let (ceremony, credential) = TestBroker::sign(&mut authenticator, &started);
+    resolved(broker, upstream, 1001);
+    let finish = broker
+        .post_json(
+            "/automatic/finish",
+            &json!({"input":input(),"ceremony":ceremony,"credential":credential}),
+        )
+        .await;
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
+    serde_json::from_value(broker.audit_events("automatic_rule_enabled")[0]["rule_id"].clone())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn automatic_rule_reuses_live_grants_and_survives_revoke_expiry_and_restart() {
+    let (broker, upstream, key) = start().await;
+    let rule = enable(&broker, &upstream).await;
+    let broker = broker.restart().await;
+    let request = TestBroker::github_token_request("Push the fix", Window::D30, &[REPO]);
+    resolved(&broker, &upstream, 1001);
+    resolved(&broker, &upstream, 1001);
+    let (first, second) = tokio::join!(
+        create(&broker, &key, &request),
+        create(&broker, &key, &request)
+    );
+    let decisions = [parsed(&first), parsed(&second)];
+    assert!(
+        decisions
+            .iter()
+            .any(|row| row.automatic == Some(AutomaticApproval::Granted))
+    );
+    assert!(
+        decisions
+            .iter()
+            .any(|row| row.automatic == Some(AutomaticApproval::Reused))
+    );
+    let grant = granted(&broker, &decisions[0].id).await;
+    assert_eq!(grant, granted(&broker, &decisions[1].id).await);
+    assert_eq!(grant.not_after, broker.clock.now() + 900);
+    assert_eq!(broker.audit_events("notified"), [] as [Value; 0]);
+    broker.clock.advance(700);
+    broker.state().requests.notify_ending_grants().await;
+    assert_eq!(broker.capture.rung().len(), 0);
+    let revoke = broker
+        .api_signed(
+            &key,
+            AGENT,
+            "POST",
+            &format!("/v1/grants/{}/revoke", grant.grant_id),
+            &[],
+        )
+        .await;
+    assert_eq!(revoke.status, StatusCode::NO_CONTENT, "{}", revoke.body);
+    for decision in &decisions {
+        assert_eq!(status(&broker, &decision.id).await, RequestStatus::Revoked);
+    }
+    let page = broker
+        .get(&format!(
+            "/history?repository=example-owner%2Fexample-repo&outcome=automatic&rule={rule}"
+        ))
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Push the fix"));
+    assert!(page.body.contains("Granted 15"));
+    assert!(page.body.contains("Revoked"));
+    assert!(page.body.contains(&format!("/automatic/{rule}/versions/1")));
+    resolved(&broker, &upstream, 1001);
+    let next = parsed(&create(&broker, &key, &request).await);
+    let next = granted(&broker, &next.id).await;
+    assert_ne!(next.grant_id, grant.grant_id);
+    broker.clock.advance(900);
+    resolved(&broker, &upstream, 1001);
+    let again = parsed(&create(&broker, &key, &request).await);
+    let again = granted(&broker, &again.id).await;
+    assert_ne!(again.grant_id, next.grant_id);
+    let paused = broker
+        .post_json(&format!("/automatic/{rule}/pause"), &json!({}))
+        .await;
+    assert_eq!(paused.status, StatusCode::OK, "{}", paused.body);
+    assert!(super::active_for(&broker, AGENT, REPO).await.is_none());
+    let normal = parsed(&create(&broker, &key, &request).await);
+    assert_eq!(normal.automatic, None);
+    assert_eq!(status(&broker, &normal.id).await, RequestStatus::Pending);
+}
+
+#[tokio::test]
+async fn automatic_rule_refuses_to_follow_a_recreated_repository() {
+    let (broker, upstream, key) = start().await;
+    let rule = enable(&broker, &upstream).await;
+    let request = TestBroker::github_token_request("Push the fix", Window::M15, &[REPO]);
+    resolved(&broker, &upstream, 8002);
+    let response = parsed(&create(&broker, &key, &request).await);
+    assert_eq!(status(&broker, &response.id).await, RequestStatus::Pending);
+    assert!(super::active_for(&broker, AGENT, REPO).await.is_none());
+    let events = broker.audit_events("automatic_rule_stopped");
+    assert_eq!(events[0]["rule_id"], rule.as_str());
+    assert_eq!(events[0]["needs_review"], true);
+    let refused = TestBroker::github_token_request_with_extras(
+        "Change workflows",
+        Window::M15,
+        &[REPO],
+        "workflows:write",
+    );
+    let response = create(&broker, &key, &refused).await;
+    assert_eq!(
+        response.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        response.body
+    );
+    let history = broker
+        .get("/history?agent=build-agent&outcome=refused")
+        .await;
+    assert_eq!(history.status, StatusCode::OK);
+    assert!(history.body.contains("Change workflows"));
+    assert!(history.body.contains("Refused by policy"));
+    assert!(!history.body.contains("Push the fix"));
+}
+
+#[tokio::test]
+async fn automatic_rule_assertion_cannot_enable_changed_settings() {
+    let (broker, upstream, _) = start().await;
+    let mut authenticator = broker.enroll_soft_passkey().await;
+    let review = review(&broker, &upstream).await;
+    resolved(&broker, &upstream, 1001);
+    let started = broker
+        .post_json(
+            "/automatic/begin",
+            &json!({"input":input(),"digest":digest(&review)}),
+        )
+        .await;
+    let (ceremony, credential) = TestBroker::sign(&mut authenticator, &started);
+    let mut changed = input();
+    changed["rule"]["cap"] = json!("1h");
+    for input in [changed, input()] {
+        resolved(&broker, &upstream, 1001);
+        let response = broker
+            .post_json(
+                "/automatic/finish",
+                &json!({"input":input,"ceremony":ceremony,"credential":credential}),
+            )
+            .await;
+        assert!(!response.status.is_success(), "{}", response.body);
+    }
+    assert_eq!(
+        broker.audit_events("automatic_rule_enabled"),
+        [] as [Value; 0]
+    );
+}
+
+#[tokio::test]
+async fn rotating_an_agent_key_stops_its_rule_and_existing_automatic_grant() {
+    let (broker, upstream, old_key) = start().await;
+    let rule = enable(&broker, &upstream).await;
+    let request = TestBroker::github_token_request("Push the fix", Window::M15, &[REPO]);
+    resolved(&broker, &upstream, 1001);
+    let created = parsed(&create(&broker, &old_key, &request).await);
+    let replacement = PrivateKey::random(
+        &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+        Algorithm::Ed25519,
+    )
+    .unwrap();
+    let agent = AGENT.parse().unwrap();
+    for key in [&replacement, &old_key] {
+        let public =
+            warden_broker::agents::AgentPublicKey::parse(&key.public_key().to_openssh().unwrap())
+                .unwrap();
+        warden_broker::agents::set_key_audited(
+            &broker.state().pool,
+            &broker.state().audit,
+            &agent,
+            &public,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(status(&broker, &created.id).await, RequestStatus::Revoked);
+    assert!(super::active_for(&broker, AGENT, REPO).await.is_none());
+    let next = parsed(&create(&broker, &old_key, &request).await);
+    assert_eq!(status(&broker, &next.id).await, RequestStatus::Pending);
+    let rules = broker.get("/automatic").await;
+    assert!(rules.body.contains("Needs review"));
+    assert!(rules.body.contains(rule.as_str()));
+}
+
+#[tokio::test]
+async fn request_and_rule_share_one_bound_approval() {
+    let (broker, upstream, key) = start().await;
+    let mut authenticator = broker.enroll_soft_passkey().await;
+    let request = TestBroker::github_token_request("Push the fix", Window::M15, &[REPO]);
+    let created = parsed(&create(&broker, &key, &request).await);
+    let token = warden_broker::testkit::CapturingNotifier::token(&broker.capture.next().await);
+    resolved(&broker, &upstream, 1001);
+    resolved(&broker, &upstream, 1001);
+    let review = broker.get(&format!("/approve/{token}/automatic")).await;
+    let mut combined = input();
+    combined["approval"] = json!({"token": token, "window": "15m"});
+    resolved(&broker, &upstream, 1001);
+    let begun = broker
+        .post_json(
+            "/automatic/begin",
+            &json!({"input":combined,"digest":digest(&review)}),
+        )
+        .await;
+    let (ceremony, credential) = TestBroker::sign(&mut authenticator, &begun);
+    resolved(&broker, &upstream, 1001);
+    let finish = broker
+        .post_json(
+            "/automatic/finish",
+            &json!({"input":combined,"ceremony":ceremony,"credential":credential}),
+        )
+        .await;
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
+    let grant = granted(&broker, &created.id).await;
+    assert_eq!(grant.not_after - grant.not_before, 900);
+    assert_eq!(broker.audit_events("automatic_rule_enabled").len(), 1);
+}
+
+#[tokio::test]
+async fn automatic_approval_cannot_issue_a_grant_without_its_audit_entry() {
+    let (broker, upstream, key) = start().await;
+    enable(&broker, &upstream).await;
+    let audited = std::fs::read(broker.audit_path()).unwrap();
+    let corrupt = [audited.as_slice(), b"not an audit entry\n"].concat();
+    std::fs::write(broker.audit_path(), corrupt).unwrap();
+    resolved(&broker, &upstream, 1001);
+    let request = TestBroker::github_token_request("Push the fix", Window::M15, &[REPO]);
+    let response = create(&broker, &key, &request).await;
+    assert_eq!(
+        response.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        response.body
+    );
+    assert!(super::active_for(&broker, AGENT, REPO).await.is_none());
+    std::fs::write(broker.audit_path(), audited).unwrap();
+    resolved(&broker, &upstream, 1001);
+    let retry = parsed(&create(&broker, &key, &request).await);
+    assert_eq!(retry.automatic, Some(AutomaticApproval::Granted));
+}
+
+#[tokio::test]
+async fn request_history_cursor_keeps_same_second_rows_disjoint() {
+    let (broker, upstream, key) = start().await;
+    enable(&broker, &upstream).await;
+    for goal in [
+        "Make first change",
+        "Make second change",
+        "Make third change",
+    ] {
+        let request = TestBroker::github_token_request(goal, Window::M15, &[REPO]);
+        resolved(&broker, &upstream, 1001);
+        parsed(&create(&broker, &key, &request).await);
+    }
+    let history = broker.state().requests.history(3).await.unwrap();
+    assert_eq!(history.len(), 3);
+    let before = &history[0];
+    assert_eq!(before.created_at, history[1].created_at);
+    let path = format!(
+        "/history?repository=EXAMPLE-OWNER%2FEXAMPLE-REPO&before={}",
+        before.id
+    );
+    let page = broker.get(&path).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains(before.request.goal.as_str()));
+    for entry in &history[1..] {
+        assert!(page.body.contains(entry.request.goal.as_str()));
+    }
+}
+
+#[tokio::test]
+async fn enrolled_device_reuses_reviewed_rule_without_a_local_key() {
+    use axum::{body::Body, http::Request};
+    let (broker, _, upstream) = super::configured_on_fake().await;
+    let state = broker.state();
+    let agent = AGENT.parse().unwrap();
+    warden_broker::agents::add_device(&state.pool, &state.audit, &agent)
+        .await
+        .unwrap();
+    enable(&broker, &upstream).await;
+    let request = TestBroker::github_token_request("Push a fix", Window::D30, &[REPO]);
+    let send = || {
+        broker.api_send(
+            Request::post("/v1/requests")
+                .header("Authorization", "WardenDevice build-agent")
+                .header(
+                    "Tailscale-App-Capabilities",
+                    r#"{"github.com/pecheriere/warden/device":[{"agent":"build-agent"}]}"#,
+                )
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&request).unwrap()))
+                .unwrap(),
+        )
+    };
+    for outcome in [AutomaticApproval::Granted, AutomaticApproval::Reused] {
+        resolved(&broker, &upstream, 1001);
+        let result = parsed(&send().await);
+        assert_eq!(result.automatic, Some(outcome));
+        assert_eq!(
+            granted(&broker, &result.id).await.not_after,
+            broker.clock.now() + 900
+        );
+    }
+    assert_eq!(broker.capture.rung().len(), 0);
+    upstream.script_github_token(warden_broker::testkit::github_app::minted_answer(
+        "ghs_test_device",
+        broker.clock.now() + 3600,
+        &[(1001, REPO)],
+    ));
+    let minted = broker
+        .api_send(
+            Request::post("/v1/github-token")
+                .header("Authorization", "WardenDevice build-agent")
+                .header(
+                    "Tailscale-App-Capabilities",
+                    r#"{"github.com/pecheriere/warden/device":[{"agent":"build-agent"}]}"#,
+                )
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({"repository":REPO}).to_string()))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(minted.status, StatusCode::OK);
+    assert_eq!(minted.json()["repository"], REPO);
+    state.requests.revoke_agent(&agent).await.unwrap();
+    assert_eq!(send().await.status, StatusCode::UNAUTHORIZED);
+}

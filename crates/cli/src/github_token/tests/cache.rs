@@ -27,10 +27,18 @@ fn asked_entry(token: &str, grant: &Id, asked: &AskedSet) -> Entry {
 /// As [`serve_as`], for `asked`, with `fresh`.
 async fn serve_asked(path: &Path, asked: &AskedSet, fresh: bool) -> (String, bool) {
     let minted = Cell::new(false);
-    let token = serve_from(path, NOW, &identity(), &repo(REPO), asked, fresh, || {
-        minted.set(true);
-        ready(Ok(response(FRESH, NOW + 3600, REPO, 1001)))
-    })
+    let token = serve_from(
+        path,
+        || NOW,
+        &identity(),
+        &repo(REPO),
+        asked,
+        fresh,
+        || {
+            minted.set(true);
+            ready(Ok(response(FRESH, NOW + 3600, REPO, 1001)))
+        },
+    )
     .await
     .unwrap();
     (token.to_string(), minted.get())

@@ -1,0 +1,353 @@
+//! Owner-only review and passkey ceremony for automatic approval rules.
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use warden_broker_proto::github_permissions::PermissionSet;
+use warden_broker_proto::release::RepoName;
+use warden_broker_proto::{Access, AgentName, Id, Window};
+use webauthn_rs::prelude::PublicKeyCredential;
+
+use super::{
+    CeremonyStarted, DESTINATION_CHANGED, check_policy, done, grant, internal_page, json_error,
+    pages, passkey_error, request_error,
+};
+use crate::AppState;
+use crate::requests::automatic::{RuleInput, RulePlan, eligible};
+use crate::requests::{AuditOutcome, PendingView, RequestError, sha256_hex};
+
+#[derive(Deserialize, Default)]
+pub(super) struct Settings {
+    edit: Option<Id>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RuleForm {
+    agent: AgentName,
+    repositories: String,
+    extras: String,
+    cap: Window,
+    expires_at: Option<i64>,
+    replace: Option<Id>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RequestForm {
+    window: Option<Window>,
+    cap: Option<Window>,
+    expires_at: Option<i64>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RequestApproval {
+    token: String,
+    window: Window,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewInput {
+    rule: RuleInput,
+    approval: Option<RequestApproval>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Begin {
+    input: ReviewInput,
+    digest: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Finish {
+    input: ReviewInput,
+    ceremony: Id,
+    credential: PublicKeyCredential,
+}
+
+struct Review {
+    plan: RulePlan,
+    pending: Option<PendingView>,
+    digest: String,
+}
+
+pub(super) fn rule_offered(view: &PendingView) -> bool {
+    matches!(&view.request.access, Access::GithubToken(token) if token.repositories.len() == 1)
+        && view
+            .github
+            .as_ref()
+            .is_some_and(|github| eligible(&github.permissions.full))
+}
+
+pub(super) async fn page(State(state): State<AppState>, Query(form): Query<Settings>) -> Response {
+    let rules = match state.requests.automatic_rules().await {
+        Ok(rules) => rules,
+        Err(e) => return internal_page("automatic approvals", &e),
+    };
+    let agents = match crate::agents::list(&state.pool).await {
+        Ok(agents) => agents,
+        Err(e) => return internal_page("automatic approvals agents", &e),
+    };
+    let edit = form
+        .edit
+        .as_ref()
+        .and_then(|id| rules.iter().find(|rule| &rule.id == id));
+    if form.edit.is_some() && edit.is_none() {
+        return request_error(&RequestError::NotFound);
+    }
+    pages::automatic::page(&rules, &agents, edit, state.clock.now()).into_response()
+}
+
+pub(super) async fn version(
+    State(state): State<AppState>,
+    Path((id, revision)): Path<(Id, i64)>,
+) -> Response {
+    match state.requests.automatic_version(&id, revision).await {
+        Ok(scope) => pages::automatic::version(&id, revision, &scope).into_response(),
+        Err(e) => request_error(&e),
+    }
+}
+
+pub(super) async fn review(
+    State(state): State<AppState>,
+    Query(form): Query<RuleForm>,
+) -> Response {
+    let input = match parse_form(form) {
+        Ok(input) => input,
+        Err(e) => return request_error(&e),
+    };
+    render_review(&state, input).await
+}
+
+fn parse_form(form: RuleForm) -> Result<ReviewInput, RequestError> {
+    let repositories = form
+        .repositories
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|part| !part.is_empty())
+        .map(str::parse::<RepoName>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| RequestError::Rejected(e.to_string()))?;
+    let extras = if form.extras.trim().is_empty() {
+        None
+    } else {
+        Some(
+            PermissionSet::parse(form.extras.trim())
+                .map_err(|e| RequestError::Rejected(e.to_string()))?,
+        )
+    };
+    Ok(ReviewInput {
+        rule: RuleInput {
+            agent: form.agent,
+            repositories,
+            extras,
+            cap: form.cap,
+            expires_at: form.expires_at,
+            replace: form.replace,
+        },
+        approval: None,
+    })
+}
+
+pub(super) async fn for_request(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    Query(form): Query<RequestForm>,
+) -> Response {
+    let view = match state.requests.pending_for_token(&token).await {
+        Ok(view) => view,
+        Err(e) => return request_error(&e),
+    };
+    let window = form.window.unwrap_or(view.request.window);
+    let rule = match rule_from_request(&view, form.cap.unwrap_or(Window::M15), form.expires_at) {
+        Ok(rule) => rule,
+        Err(e) => return request_error(&e),
+    };
+    render_review(
+        &state,
+        ReviewInput {
+            rule,
+            approval: Some(RequestApproval { token, window }),
+        },
+    )
+    .await
+}
+
+fn rule_from_request(
+    view: &PendingView,
+    cap: Window,
+    expires_at: Option<i64>,
+) -> Result<RuleInput, RequestError> {
+    match &view.request.access {
+        Access::GithubToken(token) if rule_offered(view) => Ok(RuleInput {
+            agent: view.agent.clone(),
+            repositories: token.repositories.clone(),
+            extras: token.extra_permissions.clone(),
+            cap,
+            expires_at,
+            replace: None,
+        }),
+        _ => Err(RequestError::Rejected(
+            "this request cannot set up an automatic approval rule".to_owned(),
+        )),
+    }
+}
+
+async fn render_review(state: &AppState, input: ReviewInput) -> Response {
+    let reviewed = match prepare(state, &input).await {
+        Ok(reviewed) => reviewed,
+        Err(e) => return request_error(&e),
+    };
+    let json = match serde_json::to_string(&input) {
+        Ok(json) => json,
+        Err(e) => return internal_page("automatic approval review", &e),
+    };
+    let approval = input
+        .approval
+        .as_ref()
+        .zip(reviewed.pending.as_ref())
+        .map(|(approval, view)| (approval.window, view));
+    pages::automatic::review(&reviewed.plan, &reviewed.digest, &json, approval).into_response()
+}
+
+async fn prepare(state: &AppState, input: &ReviewInput) -> Result<Review, RequestError> {
+    let pending = if let Some(approval) = &input.approval {
+        let view = state.requests.pending_for_token(&approval.token).await?;
+        let expected = rule_from_request(&view, input.rule.cap, input.rule.expires_at)?;
+        if input.rule != expected {
+            return Err(RequestError::Rejected(DESTINATION_CHANGED.to_owned()));
+        }
+        check_policy(&view, state.requests.relay()).map_err(RequestError::Rejected)?;
+        Some(view)
+    } else {
+        None
+    };
+    let plan = state.requests.prepare_rule(&input.rule).await?;
+    let plan_digest = plan.digest()?;
+    let digest = if let Some((approval, view)) = input.approval.as_ref().zip(pending.as_ref()) {
+        let Some(github) = &view.github else {
+            return Err(RequestError::Rejected(DESTINATION_CHANGED.to_owned()));
+        };
+        let repository = github
+            .resolution
+            .scope()
+            .and_then(|scope| scope.list().first().cloned());
+        let [scope] = plan.scopes.as_slice() else {
+            return Err(RequestError::Rejected(DESTINATION_CHANGED.to_owned()));
+        };
+        if !matches!(&view.destination, crate::requests::Destination::GithubToken(policy)
+            if policy.destination_digest() == scope.app_digest)
+            || repository.as_ref() != Some(&scope.repository)
+            || github.permissions.full != scope.permissions
+        {
+            return Err(RequestError::Rejected(DESTINATION_CHANGED.to_owned()));
+        }
+        sha256_hex(&serde_json::to_string(&(
+            plan_digest,
+            view.id.as_str(),
+            view.destination_digest(),
+            view.fingerprint.as_str(),
+            sha256_hex(&approval.token),
+            approval.window,
+        ))?)
+    } else {
+        plan_digest
+    };
+    Ok(Review {
+        plan,
+        pending,
+        digest,
+    })
+}
+
+pub(super) async fn begin(State(state): State<AppState>, Json(body): Json<Begin>) -> Response {
+    let reviewed = match prepare(&state, &body.input).await {
+        Ok(reviewed) => reviewed,
+        Err(e) => return request_error(&e),
+    };
+    if reviewed.digest != body.digest {
+        return json_error(StatusCode::CONFLICT, DESTINATION_CHANGED);
+    }
+    match state.passkeys.begin_automatic_rule(reviewed.digest).await {
+        Ok((ceremony, options)) => Json(CeremonyStarted { ceremony, options }).into_response(),
+        Err(e) => passkey_error(&e),
+    }
+}
+
+pub(super) async fn finish(State(state): State<AppState>, Json(body): Json<Finish>) -> Response {
+    let reviewed = match prepare(&state, &body.input).await {
+        Ok(reviewed) => reviewed,
+        Err(e) => return request_error(&e),
+    };
+    let passkey = match state
+        .passkeys
+        .finish_automatic_rule(&body.ceremony, &reviewed.digest, &body.credential)
+        .await
+    {
+        Ok(passkey) => passkey,
+        Err(e) => return passkey_error(&e),
+    };
+    let result = if let Some((approval, view)) = body.input.approval.zip(reviewed.pending) {
+        let grant =
+            match grant::build_grant(&state, &view, approval.window, state.clock.now()).await {
+                Ok(grant) => grant,
+                Err(response) => return *response,
+            };
+        let replaces: Vec<Id> = view.github.as_ref().map_or_else(Vec::new, |github| {
+            github
+                .replaces
+                .iter()
+                .map(|grant| grant.grant_id.clone())
+                .collect()
+        });
+        state
+            .requests
+            .mark_approved_with_rules(
+                &approval.token,
+                approval.window,
+                grant,
+                &passkey,
+                &replaces,
+                Some(reviewed.plan),
+            )
+            .await
+    } else {
+        state
+            .requests
+            .enable_automatic_rules(reviewed.plan, passkey)
+            .await
+    };
+    match result {
+        Ok(()) => done("Automatic approval enabled."),
+        Err(e) => request_error(&e),
+    }
+}
+
+pub(super) async fn pause(State(state): State<AppState>, Path(id): Path<Id>) -> Response {
+    stop(&state, id, false).await
+}
+
+pub(super) async fn delete(State(state): State<AppState>, Path(id): Path<Id>) -> Response {
+    stop(&state, id, true).await
+}
+
+async fn stop(state: &AppState, id: Id, deleted: bool) -> Response {
+    let stopped = if deleted {
+        "Rule deleted and its grants revoked."
+    } else {
+        "Rule paused and its grants revoked."
+    };
+    let message = format!(
+        "{stopped} GitHub tokens already issued can still last up to an hour from minting."
+    );
+    match state.requests.stop_automatic_rule(id, deleted).await {
+        Ok(AuditOutcome::Recorded) => done(message),
+        Ok(AuditOutcome::Missing) => done(format!(
+            "{message} Audit entries are waiting to be written."
+        )),
+        Err(e) => request_error(&e),
+    }
+}

@@ -341,6 +341,7 @@ fn history_entry(names: &[&str]) -> HistoryEntry {
         status: "approved".to_owned(),
         created_at: NOW - 600,
         granted_secs: Some(2_592_000),
+        details: crate::requests::history::Details::default(),
     }
 }
 

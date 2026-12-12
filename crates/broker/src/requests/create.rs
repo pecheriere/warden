@@ -36,6 +36,7 @@ pub(super) struct Attached<'a> {
 
 /// What checking a request against policy found.
 struct Checked {
+    read: Option<warden_broker_proto::ApiGrant>,
     /// The slot an agent's pending request for the same thing holds.
     dedupe_key: String,
     /// What the request asks for, in the owner's notification.
@@ -50,6 +51,14 @@ struct Checked {
 
 /// Attempts to claim the pending slot when racing other creates.
 const INSERT_ATTEMPTS: usize = 3;
+
+fn github_slot(agent: &AgentName, request: &GithubTokenAccess) -> String {
+    format!(
+        "{agent}|github_token|{}|{}",
+        request.slot(),
+        github_permissions::extras_slot(request.extra_permissions.as_ref())
+    )
+}
 
 impl Requests {
     /// Validate `req` against policy, store it and notify the owner in the
@@ -70,17 +79,31 @@ impl Requests {
         agent: &AgentName,
         req: CreateRequest,
     ) -> Result<CreatedResponse, RequestError> {
+        self.create_authenticated(agent, req, None).await
+    }
+
+    pub(crate) async fn create_authenticated(
+        &self,
+        agent: &AgentName,
+        req: CreateRequest,
+        key: Option<&str>,
+    ) -> Result<CreatedResponse, RequestError> {
         self.link_hosts.check(req.link.as_ref())?;
+        let checked = self.check_against_policy(agent, &req).await;
+        if let Err(e @ RequestError::Rejected(_)) = &checked {
+            self.remember_failed_request(agent, &req, e).await;
+        }
+        let mut checked = checked?;
+        if let Some(created) = self.try_automatic(agent, &req, key, &mut checked).await? {
+            return Ok(created);
+        }
         let Checked {
             dedupe_key,
             subject,
             release,
-            existing,
             permissions,
-        } = self.check_against_policy(agent, &req).await?;
-        if let Some(existing) = existing {
-            return Ok(existing);
-        }
+            ..
+        } = checked;
         for _ in 0..INSERT_ATTEMPTS {
             // A stale pending row past its expiry must not hold the slot.
             self.expire_due(Scope::Dedupe(dedupe_key.clone())).await?;
@@ -150,6 +173,78 @@ impl Requests {
         Err(RequestError::Contended)
     }
 
+    async fn try_automatic(
+        &self,
+        agent: &AgentName,
+        req: &CreateRequest,
+        key: Option<&str>,
+        checked: &mut Checked,
+    ) -> Result<Option<CreatedResponse>, RequestError> {
+        if let Some(existing) = checked.existing.take() {
+            return Ok(Some(existing));
+        }
+        let Some(key) = key else { return Ok(None) };
+        let slot = &checked.dedupe_key;
+        if let Some(scope) = checked.read.take()
+            && key == format!("device:{agent}")
+        {
+            return self.device_read(agent, req, scope, slot).await;
+        }
+        let (Some(permissions), Access::GithubToken(access)) =
+            (checked.permissions.as_ref(), &req.access)
+        else {
+            return Ok(None);
+        };
+        self.expire_due(Scope::Dedupe(slot.clone())).await?;
+        let decision = self
+            .automatic_request(agent, key, req, access, permissions, slot)
+            .await;
+        if let Err(RequestError::Limited(refusal)) = &decision {
+            self.record_refusal(agent, *refusal).await;
+        } else if let Err(e) = &decision {
+            self.remember_failed_request(agent, req, e).await;
+        }
+        decision
+    }
+
+    async fn remember_failed_request(
+        &self,
+        agent: &AgentName,
+        req: &CreateRequest,
+        why: &RequestError,
+    ) {
+        let Access::GithubToken(access) = &req.access else {
+            return;
+        };
+        if github_scope::check_request(access).is_err() {
+            return;
+        }
+        let reason = match why {
+            RequestError::Rejected(reason) => reason,
+            RequestError::GithubUnavailable | RequestError::Unavailable(_) => {
+                "GitHub policy or scope could not be verified"
+            }
+            RequestError::Corrupt(_) | RequestError::Encoding(_) | RequestError::Db(_) => {
+                self.record_github_token_refusal(
+                    agent,
+                    None,
+                    "GitHub approval state could not be verified".to_owned(),
+                )
+                .await;
+                return;
+            }
+            _ => return,
+        };
+        match self
+            .remember_github_refusal(agent, req, &github_slot(agent, access), reason)
+            .await
+        {
+            Ok(()) => {}
+            Err(RequestError::Limited(limit)) => self.record_refusal(agent, limit).await,
+            Err(e) => tracing::error!(error = %e, "could not store GitHub request refusal"),
+        }
+    }
+
     /// Checks a GitHub token request: its dedupe key, subject and the permissions to
     /// store with it.
     async fn check_github_token(
@@ -163,25 +258,14 @@ impl Requests {
         // The refusals of a request for more than the owner allows are audited: an
         // agent that probes for permissions it was not offered is what the owner
         // reads the log for. They hold fixed texts and known permission names only.
-        let permissions = match self
+        let permissions = self
             .new_github_permissions(github.extra_permissions.as_ref())
-            .await
-        {
-            Err(RequestError::Rejected(reason)) => {
-                self.record_github_token_refusal(agent, None, reason.clone())
-                    .await;
-                return Err(RequestError::Rejected(reason));
-            }
-            other => other?,
-        };
+            .await?;
         Ok(Checked {
+            read: None,
             // One pending request per repositories and extra permissions, as approving
             // compares them: the owner's default is not part of it.
-            dedupe_key: format!(
-                "{agent}|github_token|{}|{}",
-                github.slot(),
-                github_permissions::extras_slot(github.extra_permissions.as_ref())
-            ),
+            dedupe_key: github_slot(agent, github),
             subject: github.summary(),
             release: None,
             existing: None,
@@ -199,6 +283,7 @@ impl Requests {
         agent: &AgentName,
         req: &CreateRequest,
     ) -> Result<Checked, RequestError> {
+        let mut read = None;
         let (dedupe_key, subject) = match &req.access {
             Access::Ssh {
                 target,
@@ -235,6 +320,9 @@ impl Requests {
                 let scope = policy
                     .scope(methods.as_deref(), path_prefix.as_deref())
                     .map_err(RequestError::Rejected)?;
+                if scope.methods() == [http::Method::GET] && path_prefix.is_some() {
+                    read = Some(policy.grant_for(&scope));
+                }
                 let methods: Vec<&str> = scope.methods().iter().map(http::Method::as_str).collect();
                 (
                     format!(
@@ -272,6 +360,7 @@ impl Requests {
                     Some(self.check_release(&slot).await?)
                 };
                 return Ok(Checked {
+                    read: None,
                     dedupe_key: slot.dedupe_key,
                     subject: slot.subject,
                     release,
@@ -281,6 +370,7 @@ impl Requests {
             }
         };
         Ok(Checked {
+            read,
             dedupe_key,
             subject,
             release: None,
@@ -400,6 +490,7 @@ impl Requests {
             id,
             fingerprint: fp,
             created: Some(true),
+            automatic: None,
         })
     }
 
@@ -418,6 +509,7 @@ impl Requests {
                 id: parse(&row, "id")?,
                 fingerprint: parse(&row, "fingerprint")?,
                 created: Some(false),
+                automatic: None,
             })
         })
         .transpose()

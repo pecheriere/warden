@@ -1,5 +1,9 @@
 # External interfaces
 
+[Device authentication](agent-protocol.md#trusted-device-authentication)
+adds a Serve capability on the agent listener and two operator audit events,
+`device_added` and `device_read_approved`. The owner listener is unchanged.
+
 Everything warden accepts from, or sends to, the outside, and where each one is
 specified. Interfaces with a reference of their own are linked, not repeated.
 
@@ -73,7 +77,11 @@ stable API for other clients. The code is in
 | `GET /grants/live` | | The live activity, as JSON, for the page to refresh. |
 | `POST /grants/{id}/revoke` | `{}` | Revokes a grant. Takes no passkey. |
 | `POST /grants/{id}/renew` | `{}` | For an active commit signing or GitHub token grant: makes a request of its agent for the same length (for a GitHub grant, for the same repositories, noting a rename as "<new> (approved as <old>)"), and returns its approval link as `{"link"}`. If that agent already has a request of that kind waiting, gives that one a new link instead. Approves nothing and takes no passkey: the grant keeps working until the owner approves the renewal on its page. The owner can edit the duration there. 404 for any other grant, or one that has ended. |
-| `GET /history` | | The latest 100 requests. |
+| `GET /history` | | Up to 100 requests per page, with filters by agent, repository, outcome and rule. Each request shows the decision and the grant's state. |
+| `GET /automatic`, `GET /automatic/review`, `GET /approve/{token}/automatic` | | Rule settings and the review of a new or edited rule, optionally with approval of the pending request. |
+| `POST /automatic/begin`, `POST /automatic/finish` | Reviewed rule input and digest at begin, input and passkey assertion at finish | Bind a single-use passkey ceremony to the exact review and check it again before enabling any rule. |
+| `POST /automatic/{id}/pause`, `POST /automatic/{id}/delete` | `{}` | Disable the rule and revoke its live grants. Owner identity and same-origin JSON are required. |
+| `GET /automatic/{id}/versions/{revision}` | | The historical scope and duration of that rule version. |
 | `GET /enroll` | | The page for enrolling a passkey. |
 | `POST /enroll/begin` | `{"code","label"}` | Spends an enrollment code and starts registration. |
 | `POST /enroll/finish` | `{"ceremony","credential"}` | Stores the passkey. |

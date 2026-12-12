@@ -231,6 +231,26 @@ async fn call(
     slot: &CallSlot,
     record: &mut CallRecord,
 ) -> Result<ProxyResponse, Failure> {
+    let exact: bool = sqlx::query_scalar(
+        "SELECT r.device_read FROM requests r JOIN grants g ON g.request_id=r.id
+         WHERE g.id=? AND g.agent=?",
+    )
+    .bind(grant_id.as_str())
+    .bind(agent.as_str())
+    .fetch_one(&state.pool)
+    .await
+    .map_err(RequestError::Db)?;
+    if exact
+        && (req.method != "GET"
+            || req.url != format!("{}{}", grant.origin, grant.path_prefix)
+            || !req.headers.is_empty()
+            || req.body_b64.is_some())
+    {
+        return Err(Failure::Client(
+            StatusCode::FORBIDDEN,
+            "device GET requires the exact URL without headers or body".into(),
+        ));
+    }
     let (policy, secret) = state
         .backend
         .api_secret_with_value(&grant.secret)

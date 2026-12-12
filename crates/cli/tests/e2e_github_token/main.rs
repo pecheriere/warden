@@ -187,6 +187,10 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
+    setup_for(false).await
+}
+
+async fn setup_for(device: bool) -> Setup {
     let upstream = HttpsUpstream::start().await;
     // The approval page reads the installation's permissions at each view.
     upstream.answer_legacy_installation();
@@ -199,8 +203,22 @@ async fn setup() -> Setup {
     broker.backend.set_github_app(Some(github_app_key().0));
     // Token expiry is judged by the local clock, so the broker keeps the real time.
     broker.clock.set(now());
-    let key = broker.add_agent(AGENT).await;
-    let urls = broker.spawn_behind_serve().await;
+    let (key, urls) = if device {
+        let agent = AGENT.parse().unwrap();
+        let state = broker.state();
+        warden_broker::agents::add_device(&state.pool, &state.audit, &agent)
+            .await
+            .unwrap();
+        (
+            "invalid-bearer".to_owned(),
+            broker.spawn_for_device(&agent).await,
+        )
+    } else {
+        (
+            broker.add_agent(AGENT).await,
+            broker.spawn_behind_serve().await,
+        )
+    };
     let machine = Machine::new(&urls.api, key);
     Setup {
         broker,
@@ -265,6 +283,41 @@ async fn get_grant(s: &Setup) -> Output {
     let out = wait(child).await;
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoke_reaches_the_broker_when_local_git_cache_is_unusable_warden_uyy() {
+    let s = setup().await;
+    get_grant(&s).await;
+    let agent = AGENT.parse().unwrap();
+    let grant = s
+        .broker
+        .state()
+        .requests
+        .grants_for(&agent)
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let cache_lock = s.machine.cache().with_extension("lock");
+    fs::remove_file(&cache_lock).unwrap();
+    fs::create_dir(cache_lock).unwrap();
+    let revoked = wait(
+        s.machine
+            .warden()
+            .args(["revoke", grant.grant_id.as_str()])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    assert!(!revoked.status.success(), "local cleanup failed");
+    assert_eq!(
+        s.broker.state().requests.grants_for(&agent).await.unwrap(),
+        [] as [warden_broker_proto::GrantView; 0]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -632,4 +685,36 @@ fn offline() -> Machine {
     let machine = Machine::new(&"http://127.0.0.1:9/".parse().unwrap(), String::new());
     fs::remove_file(machine.root.path().join("config/warden/config.toml")).unwrap();
     machine
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn device_login_and_git_credentials_need_no_agent_key_or_disk_token() {
+    let s = setup_for(true).await;
+    let config = s.machine.root.path().join("config/warden/config.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    let server = original.split('"').nth(1).unwrap();
+    let login = |agent: &str| {
+        s.machine
+            .warden()
+            .args(["login", "--server", server, "--agent", agent, "--device"])
+            .output()
+            .unwrap()
+    };
+    assert!(!login("other").status.success());
+    assert_eq!(fs::read_to_string(&config).unwrap(), original);
+    let out = login(AGENT);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        fs::read_to_string(&config)
+            .unwrap()
+            .contains("device = true")
+    );
+    get_grant(&s).await;
+    for token in [TOKEN, "ghs_secondToken0123456789"] {
+        script_token(&s, token, (REPO_ID, REPO));
+        let out = s.machine.credential("get", GITHUB_INPUT);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert!(text(&out.stdout).contains(token));
+        assert!(!s.machine.cache().exists());
+    }
 }

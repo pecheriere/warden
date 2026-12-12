@@ -255,6 +255,7 @@ mod tests {
                         .try_into()
                         .unwrap(),
                     created: Some(false),
+                    automatic: None,
                 },
             );
             let shown = format!(
@@ -275,6 +276,7 @@ mod tests {
                 id: id.clone(),
                 fingerprint: "ab02-cd02-ef02".to_owned().try_into().unwrap(),
                 created: Some(true),
+                automatic: None,
             },
         );
         assert!(
@@ -295,6 +297,7 @@ mod tests {
                 id: id.clone(),
                 fingerprint: "ab02-cd02-ef02".to_owned().try_into().unwrap(),
                 created: Some(false),
+                automatic: None,
             },
         );
         assert!(message.contains("for switch-01"), "{message}");

@@ -198,6 +198,7 @@ fn active(n: u8, request: CreateRequest, access: GrantAccess) -> ActiveGrant {
         not_before: NOW - 300,
         not_after: NOW + 1800,
         release: None,
+        automatic_rule: None,
     }
 }
 
@@ -303,6 +304,7 @@ fn history_entries() -> Vec<HistoryEntry> {
         status: status.to_owned(),
         created_at: NOW - i64::from(n) * 600,
         granted_secs,
+        details: crate::requests::history::Details::default(),
     };
     vec![
         entry(
@@ -466,6 +468,7 @@ fn commit_signing_pages() -> Vec<(&'static str, Markup)> {
                     status: "approved".to_owned(),
                     created_at: NOW - 600,
                     granted_secs: Some(2_592_000),
+                    details: crate::requests::history::Details::default(),
                 }],
                 &LinkHosts::default(),
             ),
@@ -518,6 +521,71 @@ fn kind_pages() -> impl Iterator<Item = (&'static str, Markup)> {
         .chain(github_fixtures::github_extras_pages())
         .chain(release_fixtures::release_pages())
         .chain(longest_fingerprint_pages())
+        .chain(automatic_pages())
+}
+
+fn automatic_pages() -> Vec<(&'static str, Markup)> {
+    use crate::requests::history::AutomaticDecision;
+
+    let (rule, plan) = crate::requests::automatic::page_fixture();
+    let agent = crate::agents::AgentInfo {
+        name: rule.scope.agent.clone(),
+        created_at: NOW - 86_400,
+        revoked_at: None,
+        auth: crate::agents::AuthKind::SshKey,
+        fingerprint: Some(rule.scope.key_fingerprint.clone()),
+    };
+    let settings = super::automatic::page(
+        std::slice::from_ref(&rule),
+        std::slice::from_ref(&agent),
+        None,
+        NOW,
+    );
+    let reviewed = super::automatic::review(&plan, "reviewed", "{}", None);
+    let version = super::automatic::version(&rule.id, rule.revision, &rule.scope);
+    let mut grant = github_fixtures::github_grant(
+        12,
+        warden_broker_proto::github_token::GrantScope::repositories(vec![
+            rule.scope.repository.clone(),
+        ])
+        .unwrap(),
+    );
+    grant.automatic_rule = Some(rule.id.clone());
+    grant.not_before = NOW - 120;
+    grant.not_after = NOW + 780;
+    let mut past = history_entries();
+    past.insert(
+        0,
+        HistoryEntry {
+            id: id(12),
+            agent: grant.agent.clone(),
+            fingerprint: grant.fingerprint.clone(),
+            request: grant.request.clone(),
+            status: "approved".to_owned(),
+            created_at: NOW - 120,
+            granted_secs: Some(900),
+            details: crate::requests::history::Details {
+                automatic: Some(AutomaticDecision {
+                    rule: rule.id,
+                    revision: 1,
+                    reused: false,
+                }),
+                grant: Some(grant.grant_id.clone()),
+                grant_expires: Some(NOW + 780),
+                ..Default::default()
+            },
+        },
+    );
+    vec![
+        ("automatic-settings", settings),
+        ("automatic-review", reviewed),
+        ("automatic-version", version),
+        (
+            "grants-automatic",
+            grants(&[grant], &[], &LinkHosts::default(), NOW, 0),
+        ),
+        ("history-automatic", history(&past, &LinkHosts::default())),
+    ]
 }
 
 /// Every page with fixture data, named for the screenshot script.

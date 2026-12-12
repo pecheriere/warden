@@ -14,6 +14,24 @@ use crate::client::{self, Auth, Client};
 use crate::config::{self, Config, SshKeyConfig};
 use crate::sign::{self, Signer};
 
+pub(crate) async fn device(server: Url, agent: AgentName) -> Result<()> {
+    let hook = config::load_existing()?.and_then(|old| old.hook);
+    let config = Config {
+        server,
+        agent,
+        device: true,
+        ssh_key: None,
+        hook,
+    };
+    Client::for_config(&config)?
+        .grants()
+        .await
+        .context("broker did not accept the device; check Serve capability and device enrolment")?;
+    config::save(&config)?;
+    eprintln!("logged in as device {} at {}", config.agent, config.server);
+    Ok(())
+}
+
 pub(crate) fn login(server: Url, agent: AgentName) -> Result<()> {
     config::check_server_url(&server)?;
     // An unreadable old configuration is replaced as before; only its
@@ -25,6 +43,7 @@ pub(crate) fn login(server: Url, agent: AgentName) -> Result<()> {
     let config = Config {
         server,
         agent,
+        device: false,
         ssh_key: None,
         hook,
     };
@@ -129,6 +148,7 @@ pub(crate) async fn login_with_key(login: KeyLogin) -> Result<()> {
     let config = Config {
         server,
         agent,
+        device: false,
         ssh_key: Some(SshKeyConfig {
             public_key: key
                 .to_openssh()

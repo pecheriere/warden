@@ -90,6 +90,9 @@ impl Probes for Live {
 
     async fn credential(&self, config: &Config) -> Result<(), String> {
         let describe = |e: Error| format!("{e:#}");
+        if config.device {
+            return Ok(());
+        }
         match config.signer().map_err(describe)? {
             Some(signer) => signer.check_key_loaded().await.map_err(describe),
             None => config::agent_key(config).map(drop).map_err(describe),
@@ -101,7 +104,7 @@ impl Probes for Live {
             Client::for_config(config).map_err(|e| CallError::Refused(format!("{e:#}")))?;
         // The key is only here so that an echo of it can be removed: a
         // key-signed agent has none.
-        let key = if config.ssh_key.is_none() {
+        let key = if !config.device && config.ssh_key.is_none() {
             config::agent_key(config).ok()
         } else {
             None
@@ -346,6 +349,13 @@ fn git_signing_check(git: &GitSigning, state: Option<Result<SigningState, CallEr
 
 fn audience_check(config: &Config, info: Option<&InfoResponse>) -> Check {
     const NAME: &str = "audience";
+    if config.device {
+        return Check::could_not_check(
+            NAME,
+            "Device authentication uses the Serve URL without an audience pin.",
+            "Confirm the HTTPS URL with the owner.",
+        );
+    }
     let Some(ssh_key) = &config.ssh_key else {
         return Check::could_not_check(
             NAME,
@@ -403,7 +413,13 @@ fn protocol_check(info: &InfoResponse) -> Check {
 }
 
 fn credential_check(config: &Config, problem: Option<&String>) -> Check {
-    let (name, available, action) = if config.ssh_key.is_some() {
+    let (name, available, action) = if config.device {
+        (
+            "device",
+            "Using Serve device identity. No local key required.",
+            "Check the device capability.",
+        )
+    } else if config.ssh_key.is_some() {
         (
             "ssh-agent.key",
             "The ssh-agent holds the signing key.",
@@ -497,6 +513,7 @@ mod tests {
         Config {
             server: Url::parse("https://warden.example.ts.net/").unwrap(),
             agent: "build-agent".to_owned().try_into().unwrap(),
+            device: false,
             ssh_key: signed.then(|| SshKeyConfig {
                 public_key: "ssh-ed25519 AAAA".to_owned(),
                 agent_socket: None,

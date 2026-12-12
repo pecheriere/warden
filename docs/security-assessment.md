@@ -1,6 +1,32 @@
 # Security assessment
 
-**Date: 2026-12-03.** Reviewed for release 0.19.0. This release changes
+**2026-12-11, unreleased device authentication.** Enrolment extends trust
+to the Serve proxy, the tailnet policy administrators and every process on
+the selected device. Direct access to the backend would allow impersonation.
+Keep this disabled on shared hosts. Restrict each source and review the
+response data of any standing GET. Device mode skips the disk token cache,
+but a leaked GitHub token remains usable for up to one hour. See the
+[deployment checks](trusted-devices.md#before-enabling).
+
+**Date: 2026-12-11.** Reviewed for release 0.20.0. This release adds automatic
+GitHub approvals and request History, corrects local revocation handling,
+and updates the dependencies described below.
+
+**2026-12-11, P-521 and ECDSA updates.** The workspace and fuzz lockfiles
+select the patched releases for RUSTSEC-2026-0662. This addresses dependency
+risk 6. Both lockfiles also replace the yanked Serde packages with an
+unyanked release that meets the dependency age requirement.
+See [RustSec's affected API and key rotation guidance](https://rustsec.org/advisories/RUSTSEC-2026-0662.html).
+
+**2026-12-11, automatic GitHub approvals.** Risks 1, 2 and 9 increase within
+the scope of any enabled rule: an agent or a holder of its signing key can ask
+repeatedly without a phone prompt. The reviewed rule binds the key, repository
+ID and name, App installation, exact permissions and duration. A short grant
+window does not limit how many times a valid rule can be used. The owner can
+pause a rule and end its grants in one action. The GitHub token expiry still
+applies. See [the threat model](threat-model.md#automatic-github-approvals).
+
+**2026-12-03, release 0.19.0.** This release changes
 owner-approved grant durations and updates passkey verification and dependencies.
 The workspace and fuzz builds use the patched URL parser for RUSTSEC-2026-0592
 and the same patched Curve25519 series across SSH certificate issuance, agent

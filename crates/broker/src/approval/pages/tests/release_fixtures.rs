@@ -154,6 +154,7 @@ pub(super) fn release_pages() -> Vec<(&'static str, Markup)> {
                     status: "approved".to_owned(),
                     created_at: NOW - 600,
                     granted_secs: Some(86_400),
+                    details: crate::requests::history::Details::default(),
                 }],
                 &hosts,
             ),

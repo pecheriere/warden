@@ -65,7 +65,7 @@ WCAG AA contrast in both modes.
 ## Components
 
 - **Header**: mascot (38 px) and the `warden` wordmark; navigation (Pending,
-  Active grants, History, Enroll a passkey) inline from 720 px, behind a menu
+  Active grants, History, Automatic approvals, Enroll a passkey) inline from 720 px, behind a menu
   button below. Its two `<nav>` landmarks have different labels, "Main" and
   "Main menu".
 - **Status chip**: pill on `--soft`, an icon and short text ("Pending ·

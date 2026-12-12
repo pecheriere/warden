@@ -268,8 +268,10 @@ Behaviour to know:
 - **Headers.** Serve forwards `Tailscale-User-Login` to warden for user
   devices (a tagged device has no user login, so none is sent). Serve
   removes any `Tailscale-*` identity header that a client sends itself.
-- **App capabilities.** warden does not read app capabilities, so the
-  commands above do not pass any. If you put a reverse proxy in front of
+- **App capabilities.** The commands above do not forward capabilities.
+  [Trusted devices](trusted-devices.md) require an explicit capability on
+  the API listener. Keep its backend reachable only from trusted Serve.
+  A direct connection could impersonate an enrolled device. If you put a reverse proxy in front of
   warden that checks a capability (for example one that refuses requests
   without `example.com/cap/warden-approve`), add
   `--accept-app-caps=example.com/cap/warden-approve` to the `serve`
@@ -537,8 +539,8 @@ The image is published for `linux/amd64` and `linux/arm64` as
 Verify it, and pin the digest you verified:
 
 ```sh
-gh attestation verify oci://ghcr.io/pecheriere/warden:0.19.0 --owner pecheriere
-docker buildx imagetools inspect ghcr.io/pecheriere/warden:0.19.0   # the digest
+gh attestation verify oci://ghcr.io/pecheriere/warden:0.20.0 --owner pecheriere
+docker buildx imagetools inspect ghcr.io/pecheriere/warden:0.20.0   # the digest
 ```
 
 Releases after v0.8.1 also list the digest in a manifest the maintainer signs:
@@ -590,7 +592,7 @@ name: warden
 
 services:
   warden:
-    image: ghcr.io/pecheriere/warden:0.19.0@sha256:<digest>
+    image: ghcr.io/pecheriere/warden:0.20.0@sha256:<digest>
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
@@ -932,6 +934,11 @@ rebuilds; the credentials file can be reissued with
 
 ### Upgrades
 
+Back up and restore automatic approval rules together with the broker database.
+After migrating an existing database to migration 0014, the owner can set rules
+from the approval listener using the enrolled passkey. See
+[Automatic approvals](github-app.md#automatic-approvals).
+
 Schema migrations run at the first start of a new version and are
 **one-way**: an older warden cannot open a database that a newer one has
 migrated. So for every upgrade:
@@ -1067,7 +1074,7 @@ services:
         ipv4_address: 172.31.251.10
 
   warden:
-    image: ghcr.io/pecheriere/warden:0.19.0@sha256:<digest>
+    image: ghcr.io/pecheriere/warden:0.20.0@sha256:<digest>
     restart: unless-stopped
     # warden's network is the sidecar's: no networks of its own, and the
     # listeners stay on their loopback defaults (127.0.0.1:8080, :8081,
