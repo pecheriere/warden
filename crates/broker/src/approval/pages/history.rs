@@ -173,7 +173,7 @@ fn timestamp(value: i64) -> String {
 fn decision(entry: &HistoryEntry) -> Markup {
     let details = &entry.details;
     html! {
-        @if let Some(automatic) = &details.automatic {
+        @if details.device_read { span.chip { "Automatic device GET" } } @else if let Some(automatic) = &details.automatic {
             span.chip { @if automatic.reused { "Reused grant" } @else { "Automatically approved" } }
             a href=(format!("/automatic/{}/versions/{}", automatic.rule, automatic.revision)) {
                 "Rule version " (automatic.revision)

@@ -450,3 +450,24 @@ fn signed_client_needs_a_root_url() {
     let err = Client::new(&url, Auth::Signed(Box::new(signer))).unwrap_err();
     assert!(err.to_string().contains("no path"), "{err}");
 }
+
+#[tokio::test]
+async fn device_uses_only_its_public_name() {
+    let (url, mut seen) = recording(200, "[]").await;
+    let raw = format!("server = '{url}'\nagent = 'build-agent'\ndevice = true\n");
+    let cfg = crate::config::parse(&raw).unwrap();
+    let client = Client::for_config(&cfg).unwrap();
+    assert_eq!(client.grants().await, Ok(Vec::new()));
+    let got = seen.recv().await.unwrap();
+    assert_eq!(
+        got.header("authorization"),
+        Some("WardenDevice build-agent")
+    );
+    assert_eq!(got.header("tailscale-app-capabilities"), None);
+    assert!(
+        crate::config::parse(&format!(
+            "{raw}[ssh_key]\npublic_key='key'\naudience='invalid'"
+        ))
+        .is_err()
+    );
+}

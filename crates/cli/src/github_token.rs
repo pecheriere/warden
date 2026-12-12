@@ -142,13 +142,7 @@ where
     {
         return Ok(entry.token.clone());
     }
-    let entry = Entry::new(mint().await?, asked);
-    if !entry.repository.matches(repository) {
-        return Err(anyhow!("the broker sent a token for another repository"));
-    }
-    if !cache::well_formed(&entry.token) {
-        return Err(anyhow!("the broker sent a token that is not well formed"));
-    }
+    let entry = checked_entry(mint().await?, repository, asked)?;
     let token = entry.token.clone();
     let mut cache = loaded.unwrap_or_else(|| Cache::empty(identity.clone()));
     cache.drop_expired(now());
@@ -161,6 +155,21 @@ where
         );
     }
     Ok(token)
+}
+
+fn checked_entry(
+    response: GithubTokenResponse,
+    repository: &RepoName,
+    asked: &AskedSet,
+) -> Result<Entry> {
+    let entry = Entry::new(response, asked);
+    if !entry.repository.matches(repository) {
+        return Err(anyhow!("the broker sent a token for another repository"));
+    }
+    if !cache::well_formed(&entry.token) {
+        return Err(anyhow!("the broker sent a token that is not well formed"));
+    }
+    Ok(entry)
 }
 
 /// The cached token for `repository` asked for `asked`, or a new one from the
@@ -178,22 +187,26 @@ pub async fn cached_or_mint(
     asked: &AskedSet,
     fresh: bool,
 ) -> Result<Zeroizing<String>> {
-    let path = cache::cache_path()?;
-    let identity = Identity::of(config);
+    let mint = || async {
+        match asked {
+            AskedSet::Default => require_scoped(&config.server).await?,
+            AskedSet::Exactly(_) => require_permissions(&config.server).await?,
+        }
+        Ok(client.github_token(repository, asked).await?)
+    };
+    if config.device {
+        return Ok(checked_entry(mint().await?, repository, asked)?
+            .token
+            .clone());
+    }
     serve_from(
-        &path,
+        &cache::cache_path()?,
         unix_now,
-        &identity,
+        &Identity::of(config),
         repository,
         asked,
         fresh,
-        || async {
-            match asked {
-                AskedSet::Default => require_scoped(&config.server).await?,
-                AskedSet::Exactly(_) => require_permissions(&config.server).await?,
-            }
-            Ok(client.github_token(repository, asked).await?)
-        },
+        mint,
     )
     .await
 }

@@ -14,7 +14,7 @@ a passkey, and then issues the access: an SSH certificate, a session through
 its SSH relay, or HTTPS calls it makes on the agent's behalf with a secret
 the agent never sees.
 
-Agents authenticate every API call by **signing it with an SSH key** whose
+Key-signed agents authenticate every API call by **signing it with an SSH key** whose
 public half the owner enrolled on the broker (the *signing key*). The key
 can live in hardware (a TPM, a YubiKey) behind an `ssh-agent`, so that it
 cannot be copied off the agent's machine (a key in a file can), and a captured
@@ -33,6 +33,19 @@ Contents:
 8. [A worked client in POSIX shell](#8-a-worked-client-in-posix-shell)
 9. [Where to keep the signing key](#9-where-to-keep-the-signing-key)
 10. [Security notes](#10-security-notes)
+
+## Trusted device authentication
+
+A [device client](trusted-devices.md) sends exactly one
+`Authorization: WardenDevice build-agent` header with its public agent name,
+no `Warden-*` headers and no identity headers. Serve must supply one
+`Tailscale-App-Capabilities` header with one matching entry,
+`{"github.com/pecheriere/warden/device":[{"agent":"build-agent"}]}`.
+The broker checks active enrolment on every request. This mode uses the
+same routes without SSH signatures. Only the trusted proxy may reach the
+backend. Device GET approvals may return `automatic` with an existing
+request ID on reuse. For these grants the proxy restricts the advertised
+path prefix to the exact path with no query, extra headers or body.
 
 ## 1. Prerequisites
 

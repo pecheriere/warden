@@ -36,6 +36,7 @@ pub(super) struct Attached<'a> {
 
 /// What checking a request against policy found.
 struct Checked {
+    read: Option<warden_broker_proto::ApiGrant>,
     /// The slot an agent's pending request for the same thing holds.
     dedupe_key: String,
     /// What the request asks for, in the owner's notification.
@@ -92,32 +93,17 @@ impl Requests {
         if let Err(e @ RequestError::Rejected(_)) = &checked {
             self.remember_failed_request(agent, &req, e).await;
         }
+        let mut checked = checked?;
+        if let Some(created) = self.try_automatic(agent, &req, key, &mut checked).await? {
+            return Ok(created);
+        }
         let Checked {
             dedupe_key,
             subject,
             release,
-            existing,
             permissions,
-        } = checked?;
-        if let Some(existing) = existing {
-            return Ok(existing);
-        }
-        if let (Some(key), Some(permissions), Access::GithubToken(access)) =
-            (key, permissions.as_ref(), &req.access)
-        {
-            self.expire_due(Scope::Dedupe(dedupe_key.clone())).await?;
-            let decision = self
-                .automatic_request(agent, key, &req, access, permissions, &dedupe_key)
-                .await;
-            if let Err(RequestError::Limited(refusal)) = &decision {
-                self.record_refusal(agent, *refusal).await;
-            } else if let Err(e) = &decision {
-                self.remember_failed_request(agent, &req, e).await;
-            }
-            if let Some(created) = decision? {
-                return Ok(created);
-            }
-        }
+            ..
+        } = checked;
         for _ in 0..INSERT_ATTEMPTS {
             // A stale pending row past its expiry must not hold the slot.
             self.expire_due(Scope::Dedupe(dedupe_key.clone())).await?;
@@ -187,6 +173,40 @@ impl Requests {
         Err(RequestError::Contended)
     }
 
+    async fn try_automatic(
+        &self,
+        agent: &AgentName,
+        req: &CreateRequest,
+        key: Option<&str>,
+        checked: &mut Checked,
+    ) -> Result<Option<CreatedResponse>, RequestError> {
+        if let Some(existing) = checked.existing.take() {
+            return Ok(Some(existing));
+        }
+        let Some(key) = key else { return Ok(None) };
+        let slot = &checked.dedupe_key;
+        if let Some(scope) = checked.read.take()
+            && key == format!("device:{agent}")
+        {
+            return self.device_read(agent, req, scope, slot).await;
+        }
+        let (Some(permissions), Access::GithubToken(access)) =
+            (checked.permissions.as_ref(), &req.access)
+        else {
+            return Ok(None);
+        };
+        self.expire_due(Scope::Dedupe(slot.clone())).await?;
+        let decision = self
+            .automatic_request(agent, key, req, access, permissions, slot)
+            .await;
+        if let Err(RequestError::Limited(refusal)) = &decision {
+            self.record_refusal(agent, *refusal).await;
+        } else if let Err(e) = &decision {
+            self.remember_failed_request(agent, req, e).await;
+        }
+        decision
+    }
+
     async fn remember_failed_request(
         &self,
         agent: &AgentName,
@@ -242,6 +262,7 @@ impl Requests {
             .new_github_permissions(github.extra_permissions.as_ref())
             .await?;
         Ok(Checked {
+            read: None,
             // One pending request per repositories and extra permissions, as approving
             // compares them: the owner's default is not part of it.
             dedupe_key: github_slot(agent, github),
@@ -262,6 +283,7 @@ impl Requests {
         agent: &AgentName,
         req: &CreateRequest,
     ) -> Result<Checked, RequestError> {
+        let mut read = None;
         let (dedupe_key, subject) = match &req.access {
             Access::Ssh {
                 target,
@@ -298,6 +320,9 @@ impl Requests {
                 let scope = policy
                     .scope(methods.as_deref(), path_prefix.as_deref())
                     .map_err(RequestError::Rejected)?;
+                if scope.methods() == [http::Method::GET] && path_prefix.is_some() {
+                    read = Some(policy.grant_for(&scope));
+                }
                 let methods: Vec<&str> = scope.methods().iter().map(http::Method::as_str).collect();
                 (
                     format!(
@@ -335,6 +360,7 @@ impl Requests {
                     Some(self.check_release(&slot).await?)
                 };
                 return Ok(Checked {
+                    read: None,
                     dedupe_key: slot.dedupe_key,
                     subject: slot.subject,
                     release,
@@ -344,6 +370,7 @@ impl Requests {
             }
         };
         Ok(Checked {
+            read,
             dedupe_key,
             subject,
             release: None,

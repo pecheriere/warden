@@ -289,16 +289,14 @@ async fn not_found() -> Failure {
 async fn create_request(
     State(state): State<AppState>,
     AuthedAgent(agent): AuthedAgent,
-    signed: Option<Extension<crate::signed::SignedAgent>>,
+    identity: Option<Extension<crate::identity::RuleIdentity>>,
     ApiJson(req): ApiJson<CreateRequest>,
 ) -> Result<(StatusCode, Json<CreatedResponse>), Failure> {
     // Parsing applies the rules stored requests are read with; a new request
     // meets the stricter ones too.
     req.check_new()
         .map_err(|e| Failure::Client(StatusCode::BAD_REQUEST, e.to_string()))?;
-    let key = signed
-        .as_ref()
-        .map(|Extension(signed)| signed.key_fingerprint());
+    let key = identity.as_ref().map(|Extension(id)| id.0.as_str());
     let created = state
         .requests
         .create_authenticated(&agent, req, key)

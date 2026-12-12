@@ -26,7 +26,10 @@ end to end.
 
 ## One-time setup
 
-In short:
+For a dedicated, trusted machine, follow [trusted device setup](trusted-devices.md)
+instead of key enrolment below. Use a fresh name for each machine.
+
+For other setups, follow these steps.
 
 1. Pick the key for the machine:
 
@@ -34,7 +37,7 @@ In short:
    |---------|-----|
    | Linux with a TPM | A signing key in the TPM. |
    | Linux without one | A signing key from a YubiKey or a key file. A bearer key only if neither is possible, through `WARDEN_AGENT_KEY`, as `warden login` cannot store one there. |
-   | macOS, unattended | A bearer key in the login Keychain: the macOS key agents refuse to sign while the Mac is locked. |
+   | macOS, unattended | A [trusted device](trusted-devices.md) or a bearer key in the login Keychain: the macOS key agents refuse to sign while the Mac is locked. |
    | macOS, someone present | A signing key, for example in the 1Password SSH agent. |
 
 2. The owner runs `warden-server agent add`, which prints the exact
@@ -124,7 +127,9 @@ approval UI**. See [Deployment](deployment.md#2-tailscale).
 
 ### Choose how the agent authenticates
 
-Every call to the broker is authenticated in one of two ways:
+A [device login](trusted-devices.md) authenticates through Serve without
+a local key. Device logins always mint GitHub tokens on demand. Otherwise
+choose between these two keys:
 
 | | Signing key | Bearer key |
 |-|-------------|------------|
@@ -386,6 +391,10 @@ forwarding (`-L`, `-R`, `-D`), agent forwarding, X11 and subsystems such as
 command that reads or writes stdin and stdout instead.
 
 ### An HTTP API
+
+An enrolled [device GET](trusted-devices.md#use-and-revoke) requires the
+exact path and no request headers, body or query. Request it again after
+expiry. All other API calls need the usual owner-approved grant.
 
 Ask for the secret by name. You never see the secret: the broker adds it to
 your calls.

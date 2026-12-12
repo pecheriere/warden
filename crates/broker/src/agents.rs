@@ -115,6 +115,8 @@ pub enum AuthKind {
     Bearer,
     /// Requests signed with a registered SSH key.
     SshKey,
+    /// A Tailscale Serve app capability assigned to one trusted device.
+    Device,
 }
 
 impl AuthKind {
@@ -122,6 +124,7 @@ impl AuthKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Device => "device",
             Self::Bearer => "bearer",
             Self::SshKey => "ssh-key",
         }
@@ -129,6 +132,7 @@ impl AuthKind {
 
     fn from_stored(value: &str) -> Result<Self, AgentError> {
         match value {
+            "device" => Ok(Self::Device),
             "bearer" => Ok(Self::Bearer),
             "ssh-key" => Ok(Self::SshKey),
             other => Err(AgentError::Db(sqlx::Error::Decode(
@@ -141,6 +145,9 @@ impl AuthKind {
 /// Failure of an agent key operation.
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
+    /// A device may only be revoked, never converted.
+    #[error("revoke the device and enrol a new agent instead")]
+    Device,
     /// An agent with this name exists already (revoked agents keep their name).
     #[error("agent already exists")]
     AlreadyExists,
@@ -243,6 +250,99 @@ fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// A single literal, parameterless GET approved during device enrolment.
+#[derive(Clone, Debug)]
+pub struct DeviceRead(warden_broker_proto::SecretName, String);
+
+impl std::str::FromStr for DeviceRead {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        const INVALID: &str =
+            "expected secret=https://host/path with an exact, non-root path and no parameters";
+        let (secret, raw) = value.split_once('=').ok_or(INVALID)?;
+        let url = url::Url::parse(raw).map_err(|_| INVALID)?;
+        if url.scheme() != "https"
+            || url.path() == "/"
+            || url.path().ends_with('/')
+            || !url
+                .path()
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/-._~".contains(&b))
+            || raw != format!("{}{}", url.origin().ascii_serialization(), url.path())
+        {
+            return Err(INVALID);
+        }
+        Ok(Self(secret.parse().map_err(|_| INVALID)?, raw.to_owned()))
+    }
+}
+
+/// Enrol a Serve capability under a fresh name. No credential is generated.
+///
+/// # Errors
+/// Refuses reused names, audit failure and database errors.
+pub async fn add_device(
+    pool: &SqlitePool,
+    audit: &AuditLog,
+    name: &AgentName,
+) -> Result<(), AgentError> {
+    add_device_with_reads(pool, audit, name, &[]).await
+}
+
+/// Enrol a new device with the operator's explicit GET allowlist.
+///
+/// # Errors
+/// As for [`add_device`]. Duplicate entries abort the entire enrolment.
+pub async fn add_device_with_reads(
+    pool: &SqlitePool,
+    audit: &AuditLog,
+    name: &AgentName,
+    reads: &[DeviceRead],
+) -> Result<(), AgentError> {
+    let transition = format!("device enrolment for {name}");
+    record(
+        audit,
+        vec![AuditEvent::DeviceAdded {
+            agent: name.clone(),
+            reads: reads
+                .iter()
+                .map(|DeviceRead(secret, url)| format!("{secret}={url}"))
+                .collect(),
+        }],
+        &transition,
+    )
+    .await?;
+    let applied = async {
+        let mut tx = begin(pool).await?;
+        let result = sqlx::query("INSERT INTO agents(name, key_hash, created_at) VALUES (?, ?, ?)")
+            .bind(name.as_str())
+            .bind(format!("device:{name}"))
+            .bind(unix_now())
+            .execute(&mut *tx)
+            .await;
+        match result {
+            Ok(_) => {}
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                return Err(AgentError::AlreadyExists);
+            }
+            Err(e) => return Err(e.into()),
+        }
+        for DeviceRead(secret, url) in reads {
+            sqlx::query("INSERT INTO device_reads(agent, secret, url) VALUES (?,?,?)")
+                .bind(name.as_str())
+                .bind(secret.as_str())
+                .bind(url)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+    .await;
+    note_if_not_applied(audit, &applied, &transition).await;
+    applied
 }
 
 /// Create an agent and return its key. The key cannot be recovered later.
@@ -442,15 +542,16 @@ async fn check_can_set_key(
     name: &AgentName,
     key: &AgentPublicKey,
 ) -> Result<(), AgentError> {
-    let revoked_at: Option<Option<i64>> =
-        sqlx::query_scalar("SELECT revoked_at FROM agents WHERE name = ?")
+    let revoked_at: Option<(Option<i64>, String)> =
+        sqlx::query_as("SELECT revoked_at, auth_kind FROM agent_identities WHERE name = ?")
             .bind(name.as_str())
             .fetch_optional(&mut *conn)
             .await?;
     match revoked_at {
         None => return Err(AgentError::Unknown),
-        Some(Some(_)) => return Err(AgentError::Revoked),
-        Some(None) => {}
+        Some((Some(_), _)) => return Err(AgentError::Revoked),
+        Some((None, kind)) if kind == "device" => return Err(AgentError::Device),
+        Some((None, _)) => {}
     }
     if let Some(owner) = other_key_owner(conn, name, key).await? {
         return Err(AgentError::KeyInUse(owner));
@@ -517,7 +618,7 @@ pub async fn signing_key(
 /// Fails on database error or a stored name that does not validate.
 pub async fn list(pool: &SqlitePool) -> Result<Vec<AgentInfo>, AgentError> {
     let rows = sqlx::query(
-        "SELECT name, created_at, revoked_at, auth_kind, key_fingerprint FROM agents \
+        "SELECT name, created_at, revoked_at, auth_kind, key_fingerprint FROM agent_identities \
          ORDER BY created_at, name",
     )
     .fetch_all(pool)

@@ -49,6 +49,7 @@ pub(crate) mod automatic;
 mod bus;
 mod commit_signing;
 mod daily_use;
+mod device_read;
 mod github_overlap;
 mod github_permissions;
 mod github_pick;

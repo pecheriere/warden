@@ -1,5 +1,10 @@
 # Configuration reference
 
+`warden login --device --server <URL> --agent <name>` verifies the Serve
+capability and saves `device = true` without an SSH key or bearer. This
+option conflicts with `--ssh-key`. In this mode the GitHub cache descriptions
+below do not apply. See [trusted devices](trusted-devices.md).
+
 This page lists every setting and command of `warden-server` (the broker)
 and `warden` (the agent's CLI). For how to put them together, see
 [Deployment](deployment.md) and [Agent usage](agent-usage.md).
@@ -161,9 +166,10 @@ there.
 | `passkey list` | Lists enrolled passkeys: id, label, creation time. | `WARDEN_DB_PATH` |
 | `passkey remove <id>` | Removes a passkey. | `WARDEN_DB_PATH`, `WARDEN_AUDIT_PATH` |
 | `agent add <name>` | Creates a bearer-key agent and prints its key once, alone on stdout. On stderr, what to run on the agent's machine; `--server <url>` gives the agent API's URL to use there. | `WARDEN_DB_PATH`, `WARDEN_AUDIT_PATH` |
+| `agent add-device <name> [--allow-get SECRET=HTTPS_URL]…` | Enrol one [trusted device](trusted-devices.md). Optional exact GETs are standing authorizations. Revoke the device to remove them. | `WARDEN_DB_PATH`, `WARDEN_AUDIT_PATH` |
 | `agent add <name> --public-key '<line>'` | Creates a key-signed agent, with the public key line of its signing key (`ssh-ed25519` or `ecdsa-sha2-nistp256`). No bearer key is made. On stderr, the `warden login` command for the agent's machine, with `--server <url>` as above (`https`, or `http` on loopback; the root of the origin) and the audience from `WARDEN_AUDIENCE_PATH` once the server has created it. | same, and `WARDEN_AUDIENCE_PATH` (optional) |
-| `agent set-key <name> '<line>'` | Switches an agent to key-signed requests, or replaces its signing key. Its bearer key or previous key stops working at once. | same as `agent add <name>` |
-| `agent list` | Lists agents: name, creation time, `active` or `revoked@<time>`, `bearer` or `ssh-key`, and the key's `SHA256:` fingerprint (`-` for a bearer key). | `WARDEN_DB_PATH` |
+| `agent set-key <name> '<line>'` | Switches a non-device agent to key-signed requests, or replaces its signing key. Its bearer key or previous key stops working at once. | same as `agent add <name>` |
+| `agent list` | Lists agents: name, creation time, `active` or `revoked@<time>`, the authentication kind and its identity (`device:<name>`, an SSH fingerprint or `-` for a bearer key). | `WARDEN_DB_PATH` |
 | `agent revoke <name>` | Disables the agent, ends its pending requests and grants, and ends its relay sessions. A running server notices within about 30 seconds for waiting clients and within seconds for relay sessions. It revokes even if the audit log cannot be used, then prints the entries that could not be written and exits with an error; a running server writes them once the log works. | `WARDEN_DB_PATH`, `WARDEN_AUDIT_PATH` |
 | `audit verify` | Checks the audit log's hash chain and prints the number of entries. | `WARDEN_AUDIT_PATH` |
 | `healthcheck` | Requests `/healthz` on `WARDEN_API_LISTEN` (loopback when it is `0.0.0.0`); exits 0 when healthy, 1 otherwise. For container health checks. | `WARDEN_API_LISTEN` (optional) |
@@ -341,6 +347,7 @@ For an older release without binaries, substitute that release's tag.
 
 | Command | What it does |
 |---------|--------------|
+| `warden login --device --server <url> --agent <name>` | Verify [Serve enrolment](trusted-devices.md) and save the public name and broker URL. |
 | `warden login --server <url> --agent <name> --ssh-key <path.pub> [--ssh-agent-socket <path>] [--audience <id>]` | Sets up a key-signed agent: pins the broker's audience, checks that the `ssh-agent` holds the key and that the broker accepts a signed call. Stores nothing secret. |
 | `warden login --server <url> --agent <name>` | Sets up a bearer-key agent: reads the key from stdin and stores it in the macOS Keychain. macOS only. |
 | `warden request ssh <target> --user <user> [--for <window>] --goal "<goal>" [--session <label>] [--link <url>]` | Asks for SSH access and waits for the decision. Defaults to 15 minutes. `--session` defaults to `WARDEN_SESSION`; see [Telling sessions apart](agent-usage.md#telling-sessions-apart). |

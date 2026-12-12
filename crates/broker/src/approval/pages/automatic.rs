@@ -25,7 +25,7 @@ pub(in crate::approval) fn page(
                     @if let Some(rule) = edit {
                         input type="hidden" name="replace" value=(rule.id);
                     }
-                    label.label for="rule-agent" { "Key-signed agent" }
+                    label.label for="rule-agent" { "Key-signed agent or device" }
                     select #rule-agent name="agent" required {
                         @for agent in agents.iter().filter(|agent| agent.revoked_at.is_none() && agent.fingerprint.is_some()) {
                             option value=(agent.name) selected[scope.is_some_and(|scope| scope.agent == agent.name)] { (agent.name) }

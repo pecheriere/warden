@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in trusted devices authenticate through Tailscale Serve without a local
+  Warden key. Device logins skip the GitHub token cache. Owners can review
+  GitHub rules for devices and broker operators can enrol exact GET URLs.
+  Migration 0015 adds device identities and read permissions. Existing
+  agents and approvals keep their current behaviour.
+
 ## [0.20.0] - 2026-12-11
 
 ### Added

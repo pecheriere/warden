@@ -567,6 +567,26 @@ pub enum AuditEvent {
         /// How many sessions were refused.
         count: u64,
     },
+    /// A Serve capability was enrolled as an agent.
+    DeviceAdded {
+        /// Agent name assigned by tailnet policy.
+        agent: AgentName,
+        /// Exact GET permissions given at enrolment.
+        reads: Vec<String>,
+    },
+    /// A new short GET grant matched an operator-enrolled device read.
+    DeviceReadApproved {
+        /// Request id.
+        id: Id,
+        /// Granted id.
+        grant_id: Id,
+        /// Enrolled device.
+        agent: AgentName,
+        /// Exact GET URL.
+        url: String,
+        /// Actual duration.
+        granted_secs: u64,
+    },
     /// An agent was added.
     AgentAdded {
         /// Agent name.
